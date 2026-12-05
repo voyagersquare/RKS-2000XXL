@@ -424,7 +424,7 @@ bool Machine::led (const juce::String& id)
 {
     const auto mode = sequencer.getRecMode();
     const bool blink = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
-    if (id.startsWith ("BANK_")) return padBank == id.getLastCharacters (1)[0] - 'A';
+    if (id.startsWith ("BANK_")) return padBank == (int) id.getLastCharacters (1)[0] - (int) 'A';
     if (id == "FULL_LEVEL") return fullLevel;
     if (id == "TRACK_MUTE") return dynamic_cast<TrackMuteScreen*> (screen.get()) != nullptr;
     if (id == "NEXT_SEQ") return dynamic_cast<NextSeqScreen*> (screen.get()) != nullptr

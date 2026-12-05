@@ -595,7 +595,6 @@ void MainComponent::exportSounds()
                               const auto dir = fc.getResult();
                               if (! dir.isDirectory())
                                   return;
-                              juce::WavAudioFormat wav;
                               int written = 0;
                               for (int i = 0; i < sampler.getNumSounds(); ++i)
                               {
@@ -605,14 +604,9 @@ void MainComponent::exportSounds()
                                   auto name = juce::File::createLegalFileName (s->name.trim());
                                   if (name.isEmpty()) name = "sound" + juce::String (i + 1);
                                   auto f = dir.getNonexistentChildFile (name, ".wav", false);
-                                  std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
-                                  if (os == nullptr)
+                                  const auto mb = project::wavData (*s, s->start, juce::jmax (1, s->end - s->start));
+                                  if (mb.isEmpty() || ! f.replaceWithData (mb.getData(), mb.getSize()))
                                       continue;
-                                  auto* raw = os.release();
-                                  std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (raw, s->sampleRate,
-                                                                                                    (unsigned int) s->data.getNumChannels(), 24, {}, 0));
-                                  if (w == nullptr) { delete raw; continue; }
-                                  w->writeFromAudioSampleBuffer (s->data, s->start, juce::jmax (1, s->end - s->start));
                                   ++written;
                               }
                               juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "RKS-2000XXL",

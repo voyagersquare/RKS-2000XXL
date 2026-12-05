@@ -15,6 +15,9 @@ constexpr const char* extension = ".rksp";
 juce::Result save (const juce::File& file, Sampler& sampler, Sequencer& sequencer);
 juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequencer, juce::AudioFormatManager& formats);
 
+// a sound (frames [start, start + numFrames)) as a 24-bit WAV file in memory
+juce::MemoryBlock wavData (const Sample& s, int start, int numFrames);
+
 // back to a blank machine (the default kit is loaded by the caller)
 void clear (Sampler& sampler, Sequencer& sequencer);
 

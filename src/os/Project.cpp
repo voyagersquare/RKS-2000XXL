@@ -130,6 +130,23 @@ juce::int64 fingerprint (Sampler& sampler, Sequencer& sequencer)
     return toXml (sampler, sequencer, sequencer.sequences, true)->toString().hashCode64();
 }
 
+juce::MemoryBlock wavData (const Sample& s, int start, int numFrames)
+{
+    juce::MemoryBlock mb;
+    std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::MemoryOutputStream> (mb, false);
+    juce::WavAudioFormat wav;
+    auto w = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}
+                                           .withSampleRate (s.sampleRate)
+                                           .withNumChannels (s.data.getNumChannels())
+                                           .withBitsPerSample (24));
+    if (w == nullptr)
+        return {};
+    start = juce::jlimit (0, s.numFrames(), start);
+    w->writeFromAudioSampleBuffer (s.data, start, juce::jlimit (0, s.numFrames() - start, numFrames));
+    w.reset(); // flushes into mb
+    return mb;
+}
+
 juce::Result save (const juce::File& file, Sampler& sampler, Sequencer& sequencer)
 {
     std::unique_ptr<juce::XmlElement> xml;
@@ -145,28 +162,18 @@ juce::Result save (const juce::File& file, Sampler& sampler, Sequencer& sequence
 
     juce::ZipFile::Builder zip;
     auto xmlText = xml->toString();
-    zip.addEntry (new juce::MemoryInputStream (xmlText.toRawUTF8(), xmlText.getNumBytesAsUTF8(), true), 9,
+    zip.addEntry (std::make_unique<juce::MemoryInputStream> (xmlText.toRawUTF8(), xmlText.getNumBytesAsUTF8(), true), 9,
                   "project.xml", juce::Time::getCurrentTime());
 
-    juce::WavAudioFormat wav;
     for (int i = 0; i < sampler.getNumSounds(); ++i)
     {
         auto s = sampler.getSound (i);
         if (s == nullptr)
             continue;
-        juce::MemoryBlock mb;
-        {
-            auto* out = new juce::MemoryOutputStream (mb, false);
-            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (out, s->sampleRate,
-                                                                              (unsigned int) s->data.getNumChannels(), 24, {}, 0));
-            if (w == nullptr)
-            {
-                delete out;
-                return juce::Result::fail ("WAV: " + s->name);
-            }
-            w->writeFromAudioSampleBuffer (s->data, 0, s->numFrames());
-        }
-        zip.addEntry (new juce::MemoryInputStream (mb, true), 0, soundPath (i), juce::Time::getCurrentTime());
+        const auto mb = wavData (*s, 0, s->numFrames());
+        if (mb.isEmpty())
+            return juce::Result::fail ("WAV: " + s->name);
+        zip.addEntry (std::make_unique<juce::MemoryInputStream> (mb, true), 0, soundPath (i), juce::Time::getCurrentTime());
     }
 
     // write next to the target, then replace it (an old project is never half-overwritten)

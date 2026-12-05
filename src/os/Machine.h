@@ -51,6 +51,7 @@ public:
 
     // after a new project was made or loaded: main screen, no undo, transport stopped
     void resetAfterLoad();
+    void takeUndoSnapshot();   // UNDO SEQ restores the sequence as it is now
     // the window shows the SAMPLE screen etc. on request (File menu)
     void openModeScreen (int digit) { { const juce::SpinLock::ScopedLockType sl (sequencer.lock); openMode (digit); } requestRedraw(); }
 
@@ -78,7 +79,6 @@ private:
     void startTransport (bool fromStart);
     void sendNote (int note, int velocity, bool on);
     void openMode (int digit);
-    void takeUndoSnapshot();
 
     juce::MidiMessageCollector& midiOut;
     std::unique_ptr<Screen> screen;

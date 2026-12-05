@@ -42,6 +42,10 @@ public:
     double masterTempoValue = 120.0;
     bool count = false;      // metronome (Count: ON/OFF)
     bool countIn = true;     // one bar count-in before recording from stop
+    int swing = 50;          // Swing%: 50 (straight) .. 75, for 1/8 and 1/16
+    bool shiftEarlier = true;// Shift timing: EARLIER / LATER
+    int shiftAmount = 0;     // ticks, up to half the Timing grid
+    int shiftTicks() const { return shiftEarlier ? -shiftAmount : shiftAmount; }
     int soloTrack = -1;      // SOLO: only this track plays (-1 = off)
     int nextSeq = -1;        // NEXT SEQ: plays after the current one ends (-1 = none)
     std::atomic<bool> suddenRequested { false }; // NEXT SEQ "SUDDEN": switch now
@@ -51,6 +55,8 @@ public:
 
     static const juce::StringArray timingNames;
     static int timingTicks (int timingIndex); // grid in ticks (1 for OFF)
+    // timing correct of one position: grid, swing on the even steps, shift (real time and DO IT)
+    static int64_t correctTick (int64_t tick, int timingIndex, int swingPercent, int shiftTicks);
 
     Sequence& seq() { return sequences[(size_t) currentSeq]; }
     Track& track() { return seq().tracks[(size_t) currentTrack]; }

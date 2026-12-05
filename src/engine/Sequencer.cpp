@@ -13,6 +13,17 @@ int Sequencer::timingTicks (int index)
     return ticks[juce::jlimit (0, 6, index)];
 }
 
+int64_t Sequencer::correctTick (int64_t tick, int timingIndex, int swingPercent, int shiftTicks)
+{
+    const int grid = timingTicks (timingIndex);
+    int64_t k = (tick + grid / 2) / grid;
+    int64_t q = k * grid;
+    // swing: the 2nd step of each pair moves later (50 % = straight, 66 % = triplet feel)
+    if ((timingIndex == 1 || timingIndex == 3) && swingPercent != 50 && (k % 2) == 1)
+        q = (k - 1) * grid + (int64_t) std::llround (2.0 * grid * swingPercent / 100.0);
+    return juce::jmax<int64_t> (0, q + shiftTicks);
+}
+
 Sequence Sequencer::blankSequence (int index)
 {
     Sequence sq;
@@ -125,8 +136,7 @@ void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity)
 {
     const int64_t len = sq.lengthTicks();
     const int64_t raw = tick.load() + (tickFrac >= 0.5 ? 1 : 0);
-    const int grid = timingTicks (timingIndex);
-    int64_t q = (raw + grid / 2) / grid * grid;
+    int64_t q = correctTick (raw, timingIndex, swing, shiftTicks());
     int notePass = pass;
     if (q >= len)
     {

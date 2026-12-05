@@ -6,7 +6,11 @@ namespace rks
 
 void FieldScreen::draw (LcdScreen& lcd)
 {
-    lcd.clear();
+    // a window draws the screen below it first
+    if (parent != nullptr)
+        parent->draw (lcd);
+    else
+        lcd.clear();
     drawBackground (lcd);
     for (int i = 0; i < (int) fields.size(); ++i)
     {

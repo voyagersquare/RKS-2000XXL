@@ -1,6 +1,7 @@
 #include "MainScreen.h"
 #include "Machine.h"
 #include "NameScreen.h"
+#include "SequencerScreens.h"
 
 namespace rks
 {
@@ -162,9 +163,11 @@ void MainScreen::onFunction (int f)
 
 void MainScreen::onOpenWindow()
 {
-    // TODO: Tempo Change / Time Correct / Count-Metronome windows
+    // TODO: Tempo Change / Count-Metronome windows
     auto& M = machine;
-    if (focus == 0)
+    if (focus == 4)
+        M.openWindow (std::make_unique<TimingCorrectScreen> (M));
+    else if (focus == 0)
         M.openWindow (std::make_unique<NameScreen> (M, M.seq().used ? M.seq().name : juce::String ("Sequence") + two (M.sequencer.currentSeq + 1), 16,
                                                     [&M] (const juce::String& n) { M.seq().name = n; M.seq().used = true; }));
     else if (focus == 9)

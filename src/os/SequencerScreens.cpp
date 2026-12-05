@@ -207,4 +207,104 @@ void NextSeqPadScreen::onFunction (int f)
     machine.requestRedraw();
 }
 
+// ------------------------------------------------------------------ Timing Correct
+TimingCorrectScreen::TimingCorrectScreen (Machine& m) : FieldScreen (m)
+{
+    auto& M = machine;
+    auto& q = M.sequencer;
+    toBar = M.seq().bars;
+    auto swingOn = [&q] { return q.timingIndex == 1 || q.timingIndex == 3; };
+    auto maxShift = [&q] { return Sequencer::timingTicks (q.timingIndex) / 2; };
+
+    fields.push_back ({ "Note value:", 10, 10, 7,
+        [&q] { return Sequencer::timingNames[q.timingIndex]; },
+        [&q, maxShift] (int d) {
+            q.timingIndex = juce::jlimit (0, Sequencer::timingNames.size() - 1, q.timingIndex + d);
+            q.shiftAmount = juce::jlimit (0, maxShift(), q.shiftAmount);
+        },
+        {} });
+    fields.push_back ({ "Swing%:", 150, 10, 2,
+        [&q, swingOn] { return swingOn() ? juce::String (q.swing) : juce::String ("--"); },
+        [&q, swingOn] (int d) { if (swingOn()) q.swing = juce::jlimit (50, 75, q.swing + d); },
+        [&q] (int v) { q.swing = juce::jlimit (50, 75, v); } });
+    fields.push_back ({ "Shift timing:", 10, 20, 7,
+        [&q] { return juce::String (q.shiftEarlier ? "EARLIER" : "LATER"); },
+        [&q] (int d) { q.shiftEarlier = d < 0; },
+        {} });
+    fields.push_back ({ "amount:", 150, 20, 2,
+        [&q] { return juce::String (q.shiftAmount).paddedLeft (' ', 2); },
+        [&q, maxShift] (int d) { q.shiftAmount = juce::jlimit (0, maxShift(), q.shiftAmount + d); },
+        [&q, maxShift] (int v) { q.shiftAmount = juce::jlimit (0, maxShift(), v); } });
+
+    auto barText = [] (int bar) { return juce::String (bar + 1).paddedLeft ('0', 3) + ".01.00"; };
+    fields.push_back ({ "Time:", 10, 30, 9,
+        [this, barText] { return barText (fromBar); },
+        [this, &M] (int d) { fromBar = juce::jlimit (0, M.seq().bars - 1, fromBar + d); toBar = juce::jmax (toBar, fromBar + 1); },
+        {} });
+    fields.push_back ({ "-", 94, 30, 9,
+        [this, barText] { return barText (toBar); },
+        [this, &M] (int d) { toBar = juce::jlimit (fromBar + 1, M.seq().bars, toBar + d); },
+        {} });
+    notesField = (int) fields.size();
+    fields.push_back ({ "Notes:", 10, 40, 7,
+        [this, &M] {
+            if (noteFilter < 0) return juce::String ("ALL");
+            auto& pgm = M.sampler.getProgram (M.sampler.drumProgram (M.track().drum));
+            for (int i = 0; i < numPads; ++i)
+                if (pgm.padNote[(size_t) i] == noteFilter)
+                    return juce::String (noteFilter) + "/" + juce::String::charToString ((juce::juce_wchar) ('A' + i / 16))
+                           + juce::String (i % 16 + 1).paddedLeft ('0', 2);
+            return juce::String (noteFilter);
+        },
+        [this] (int d) {
+            int v = noteFilter < 0 ? firstDrumNote - 1 : noteFilter;
+            v = juce::jlimit (firstDrumNote - 1, firstDrumNote + numDrumNotes - 1, v + d);
+            noteFilter = v < firstDrumNote ? -1 : v;
+        },
+        {} });
+}
+
+void TimingCorrectScreen::drawBackground (LcdScreen& lcd)
+{
+    lcd.fillRect (0, 0, 248, 50, false);
+    lcd.rect (0, 0, 248, 50);
+    lcd.fillRect (0, 0, 248, 9, true);
+    lcd.text ((248 - 14 * LcdScreen::charW) / 2, 0, "Timing Correct", true);
+    lcd.text (88 + 9 * LcdScreen::charW + 2, 40, "(HIT pad)");
+}
+
+void TimingCorrectScreen::draw (LcdScreen& lcd)
+{
+    FieldScreen::draw (lcd);
+    lcd.fillRect (0, 50, 248, 10, false);
+    drawSoftKeys (lcd, { "", "", "", "CLOSE", "DO IT", "" });
+}
+
+void TimingCorrectScreen::onPad (int, int note, int)
+{
+    noteFilter = note;
+    machine.requestRedraw();
+}
+
+void TimingCorrectScreen::onFunction (int f)
+{
+    auto& M = machine;
+    if (f == 4) { M.closeWindow(); return; }
+    if (f != 5)
+        return;
+
+    // DO IT: correct the current track's notes in the range
+    M.takeUndoSnapshot();
+    auto& q = M.sequencer;
+    auto& sq = M.seq();
+    auto& tr = M.track();
+    const int64_t from = (int64_t) fromBar * sq.ticksPerBar(), to = (int64_t) toBar * sq.ticksPerBar();
+    const int64_t len = sq.lengthTicks();
+    for (auto& e : tr.events)
+        if (e.tick >= from && e.tick < to && (noteFilter < 0 || e.note == noteFilter))
+            e.tick = juce::jlimit<int64_t> (0, len - 1, Sequencer::correctTick (e.tick, q.timingIndex, q.swing, q.shiftTicks()));
+    std::stable_sort (tr.events.begin(), tr.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick; });
+    M.closeWindow();
+}
+
 } // namespace rks

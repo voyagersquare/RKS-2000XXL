@@ -36,6 +36,9 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     set->setAttribute ("masterTempoValue", sq.masterTempoValue);
     set->setAttribute ("count", sq.count);
     set->setAttribute ("countIn", sq.countIn);
+    set->setAttribute ("swing", sq.swing);
+    set->setAttribute ("shiftEarlier", sq.shiftEarlier);
+    set->setAttribute ("shiftAmount", sq.shiftAmount);
 
     auto* snds = root->createNewChildElement ("SOUNDS");
     for (int i = 0; i < sampler.getNumSounds(); ++i)
@@ -329,6 +332,9 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         sequencer.masterTempoValue = juce::jlimit (30.0, 300.0, set->getDoubleAttribute ("masterTempoValue", 120.0));
         sequencer.count = getBool (*set, "count", false);
         sequencer.countIn = getBool (*set, "countIn", true);
+        sequencer.swing = juce::jlimit (50, 75, set->getIntAttribute ("swing", 50));
+        sequencer.shiftEarlier = getBool (*set, "shiftEarlier", true);
+        sequencer.shiftAmount = juce::jlimit (0, 24, set->getIntAttribute ("shiftAmount", 0));
     }
     sequencer.locate (0);
     return juce::Result::ok();

@@ -57,4 +57,23 @@ public:
     bool animates() const override { return true; }
 };
 
+// Timing Correct window (OPEN WINDOW on Timing:): Note value, Swing%, Shift timing and
+// amount apply to real-time recording; DO IT corrects the notes of the current track
+// in the bar range, all notes or the one chosen by hitting a pad.
+class TimingCorrectScreen : public FieldScreen
+{
+public:
+    explicit TimingCorrectScreen (Machine& m);
+    void draw (LcdScreen& lcd) override;
+    void onFunction (int f) override;
+    void onPad (int padIndex, int note, int velocity) override;
+    bool capturesPads() const override { return focus == notesField; }
+
+private:
+    void drawBackground (LcdScreen& lcd) override;
+    int fromBar = 0, toBar = 1;   // range [fromBar, toBar) in bars
+    int noteFilter = -1;          // -1 = ALL
+    int notesField = 0;
+};
+
 } // namespace rks

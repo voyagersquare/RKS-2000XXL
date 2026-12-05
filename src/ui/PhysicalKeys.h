@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 namespace rks::physkeys
 {
 
@@ -22,5 +24,13 @@ enum ScanCode : int
 
 // true while the key at that physical position is held down
 bool isDown (int scanCode);
+
+// Windows turns SHIFT + numeric keypad into arrow keys (and lets SHIFT go for that key), so
+// SHIFT + 5 on the keypad would arrive as a cursor key. This watches the program's key
+// messages and reports keypad keys as digits: `onDigit (digit, shift)` returns true when it
+// used the key (the message is then dropped). The real arrow keys stay arrow keys.
+// Other systems: does nothing.
+void watchNumericKeypad (std::function<bool (int digit, bool shift)> onDigit);
+void stopWatchingNumericKeypad();
 
 } // namespace rks::physkeys

@@ -52,9 +52,36 @@ PanelComponent::PanelComponent (Machine& m) : machine (m)
     machine.setRecGain (knobValues["REC_GAIN"]);
     machine.setNoteVariation (sliderValue);
     startTimerHz (30);
+    juce::Component::SafePointer<PanelComponent> safe (this);
+    physkeys::watchNumericKeypad ([safe] (int digit, bool shift) { return safe != nullptr && safe->keypadDigit (digit, shift); });
 }
 
-PanelComponent::~PanelComponent() = default;
+PanelComponent::~PanelComponent()
+{
+    physkeys::stopWatchingNumericKeypad();
+}
+
+bool PanelComponent::keypadDigit (int digit, bool shift)
+{
+    // only while the panel has the keyboard (not in the settings dialogs) and no name is typed
+    if (! hasKeyboardFocus (true) || machine.wantsTextInput())
+        return false;
+    if (digit < 0)
+        return true;    // key up / auto-repeat of a keypad key: nothing to do
+    const auto id = "NUM" + juce::String (digit);
+    const bool addShift = shift && ! machine.isShiftHeld();
+    if (addShift)
+        machine.buttonDown ("SHIFT");    // SHIFT + numeric key = mode key (TRIM, PROGRAM, MIXER ...)
+    pressedButtons.insert (id);
+    machine.buttonDown (id);
+    machine.buttonUp (id);
+    if (addShift)
+        machine.buttonUp ("SHIFT");
+    repaint();
+    juce::Component::SafePointer<PanelComponent> safe (this);
+    juce::Timer::callAfterDelay (120, [safe, id] { if (safe) { safe->pressedButtons.erase (id); safe->repaint(); } });
+    return true;
+}
 
 juce::Point<float> PanelComponent::toPanel (juce::Point<float> p) const
 {

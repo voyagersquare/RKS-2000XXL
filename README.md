@@ -46,7 +46,9 @@ kliknite *More info* → *Run anyway*.
   ime na tipkovnici (i Č Ć Ž Đ Š) ili kao na originalu: padovi (slova na padovima), DATA kotačić,
   16 LEVELS = razmak, FULL LEVEL = mala/velika slova, F5 ENTER sprema, F4 CANCEL odustaje.
 - **SHIFT + numerička tipka** otvara modove (1 SONG, 2 MISC, 3 LOAD, 4 SAMPLE, 5 TRIM,
-  6 PROGRAM, 7 MIXER, 8 OTHER, 9 MIDI/SYNC), kao na originalu.
+  6 PROGRAM, 7 MIXER, 8 OTHER, 9 MIDI/SYNC), kao na originalu. Radi i sa Shift + tipka na
+  numeričkoj tipkovnici računala: numerička tipkovnica uvijek daje brojeve (i bez NUM LOCK-a),
+  a CURSOR su strelice.
 - **Desni klik** na ploču otvara kratki izbornik (zvuk na pad, sampling, spremanje, postavke).
 - **Povucite WAV/AIFF datoteke** mišem na pad da ih dodijelite. Više datoteka popunjava i sljedeće padove.
 - Svaki spojeni MIDI kontroler automatski svira padove (kanal 1, note 35–98).

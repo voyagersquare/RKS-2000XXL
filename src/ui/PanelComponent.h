@@ -44,6 +44,7 @@ public:
 
 private:
     void timerCallback() override;
+    bool keypadDigit (int digit, bool shift);   // numeric keypad (SHIFT + digit = mode key)
     juce::Point<float> toPanel (juce::Point<float> p) const;
     juce::Point<float> toPanel (const juce::MouseEvent& e) const { return toPanel (e.position); }
     const Layout::Button* buttonAt (juce::Point<float> p) const;

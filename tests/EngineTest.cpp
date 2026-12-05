@@ -49,6 +49,14 @@ void testProject()
     pgm.forNote (36)->sampleIndex = 1;
     pgm.forNote (36)->muteGroup = 3;
     pgm.padNote[5] = 60;
+    pgm.forNote (37)->soundMode = (int) SoundMode::velSw;
+    pgm.forNote (37)->optNote1 = 36;
+    pgm.forNote (37)->optOver1 = 70;
+    pgm.forNote (46)->muteNote1 = 42;
+    pgm.forNote (40)->veloPitch = -30;
+    pgm.programChange = 9;
+    sampler.drumSettings[1].receiveVolume = false;
+    sampler.drumSettings[1].midiVolume = 64;
     sampler.addProgram ("Drugi");
     sampler.drumProgram (2) = 1;
 
@@ -64,6 +72,15 @@ void testProject()
         sq.tracks[2].midiOut = 18;
         sq.tracks[2].insert ({ 0, 37, 100, 24, 0 });
         sq.tracks[2].insert ({ 96, 36, 80, 12, 0 });
+        NoteEvent dcy { 48, 37, 90, 12, 0 };
+        dcy.varType = (int) VarType::decay;
+        dcy.tune = 77;
+        sq.tracks[2].insert (dcy);
+        seq.nvNote = 40;
+        seq.nvParam = (int) VarType::attack;
+        seq.nvLow = 10;
+        seq.nvHigh = 60;
+        seq.nvAfter = true;
         seq.currentSeq = 4;
         seq.timingIndex = 5;
         seq.count = true;
@@ -88,7 +105,10 @@ void testProject()
         CHECK (project::fingerprint (s2, q2) == before);
         CHECK (q2.currentSeq == 4);
         CHECK (q2.sequences[4].name == juce::String::fromUTF8 ("Groove Đ"));
-        CHECK (q2.sequences[4].tracks[2].events.size() == 2);
+        CHECK (q2.sequences[4].tracks[2].events.size() == 3);
+        CHECK (q2.sequences[4].tracks[2].events[1].varType == (int) VarType::decay);
+        CHECK (q2.sequences[4].tracks[2].events[1].tune == 77);
+        CHECK (q2.nvNote == 40 && q2.nvParam == (int) VarType::attack && q2.nvLow == 10 && q2.nvHigh == 60 && q2.nvAfter);
         CHECK (q2.sequences[4].tracks[2].midiOut == 18);
         CHECK (q2.count);
     }
@@ -110,12 +130,83 @@ void testProject()
     CHECK (s2.getProgram (0).forNote (36)->muteGroup == 3);
     CHECK (s2.getProgram (0).padNote[5] == 60);
     CHECK (s2.drumProgram (2) == 1);
+    CHECK (s2.getProgram (0).forNote (37)->soundMode == (int) SoundMode::velSw);
+    CHECK (s2.getProgram (0).forNote (37)->optNote1 == 36);
+    CHECK (s2.getProgram (0).forNote (37)->optOver1 == 70);
+    CHECK (s2.getProgram (0).forNote (46)->muteNote1 == 42);
+    CHECK (s2.getProgram (0).forNote (40)->veloPitch == -30);
+    CHECK (s2.getProgram (0).programChange == 9);
+    CHECK (! s2.drumSettings[1].receiveVolume && s2.drumSettings[1].midiVolume == 64);
 
     // a file that is not a project leaves the machine untouched
     juce::TemporaryFile bad (".rksp");
     bad.getFile().replaceWithText ("not a zip");
     CHECK (project::load (bad.getFile(), s2, q2, formats).failed());
     CHECK (s2.getNumSounds() == 2);
+}
+
+void testPrograms()
+{
+    // note variation travels in two controller values
+    for (int t = 0; t < 4; ++t)
+        for (int v = varMin (t); v <= varMax (t); ++v)
+        {
+            int hi = 0, lo = 0;
+            encodeVariation ({ t, v }, hi, lo);
+            CHECK (hi >= 0 && hi < 128 && lo >= 0 && lo < 128);
+            const auto d = decodeVariation (hi, lo);
+            CHECK (d.type == t && d.value == v);
+        }
+
+    Sampler s;
+    s.addSound (sine (100, 1, 44100.0));
+    s.addSound (sine (100, 1, 44100.0));
+    s.addSound (sine (100, 1, 44100.0));
+    s.getProgram (0).forNote (37)->sampleIndex = 2;
+    s.getProgram (1).forNote (38)->sampleIndex = 0;
+    CHECK (s.countUnusedSounds() == 1);
+    CHECK (s.purgeUnusedSounds() == 1);
+    CHECK (s.getNumSounds() == 2);
+    CHECK (s.getProgram (0).forNote (37)->sampleIndex == 1); // moved down
+    CHECK (s.getProgram (1).forNote (38)->sampleIndex == 0);
+
+    // delete / copy programs
+    s.addProgram ("Treci");
+    s.drumProgram (0) = 2;
+    s.drumProgram (1) = 1;
+    s.deleteProgram (1);
+    CHECK (s.getNumPrograms() == 2);
+    CHECK (s.getProgram (1).name == "Treci");
+    CHECK (s.drumProgram (0) == 1);
+    s.copyProgram (0, 2);
+    CHECK (s.getNumPrograms() == 3);
+    CHECK (s.getProgram (2).forNote (37)->sampleIndex == 1);
+
+    // master pad assign is shared by the programs that use it
+    s.setMasterAssign (0, true);
+    s.setMasterAssign (2, true);
+    s.setPadNote (0, 4, 90);
+    CHECK (s.getProgram (2).padNote[4] == 90);
+    CHECK (s.getProgram (1).padNote[4] == defaultPadNotes[4]);
+    s.initPadAssign (2, true);
+    CHECK (s.getProgram (0).padNote[4] == defaultPadNotes[4]);
+
+    // the sampler plays notes with a variation in front (and modes / mute assign don't crash)
+    s.prepare (44100.0, 512);
+    s.getProgram (0).forNote (38)->soundMode = (int) SoundMode::simult;
+    s.getProgram (0).forNote (38)->optNote1 = 37;   // 38 has no sound itself: 37's plays
+    s.getProgram (0).forNote (38)->muteNote1 = 36;
+    s.drumProgram (0) = 0;
+    juce::AudioBuffer<float> out (2, 512);
+    juce::MidiBuffer midi;
+    int hi = 0, lo = 0;
+    encodeVariation ({ (int) VarType::tuning, 120 }, hi, lo);
+    midi.addEvent (juce::MidiMessage::controllerEvent (1, varCcHigh, hi), 0);
+    midi.addEvent (juce::MidiMessage::controllerEvent (1, varCcLow, lo), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 100), 0);
+    s.process (out, midi);
+    CHECK (out.getMagnitude (0, 512) > 0.01f);
+    CHECK (s.lastVelocity == 100);
 }
 
 void testRecorder()
@@ -189,6 +280,7 @@ void testRecorder()
 int main()
 {
     testProject();
+    testPrograms();
     testRecorder();
     if (failures == 0)
         std::cout << "All engine tests passed\n";

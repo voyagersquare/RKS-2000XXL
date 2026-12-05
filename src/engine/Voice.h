@@ -22,6 +22,9 @@ public:
         int velToLevel = 100, velToFilter = 0;
         int level = 100, pan = 0;
         int muteGroup = 0;
+        int muteNote1 = noteOff_, muteNote2 = noteOff_; // Mute assign: notes that stop this one
+        int drum = 0;
+        int startOffset = 0;  // frames after the sound's start (Velo >> start)
         VoiceOverlap overlap = VoiceOverlap::poly;
     };
 
@@ -34,6 +37,8 @@ public:
     bool isActive() const noexcept { return active; }
     int getNote() const noexcept { return startInfo.note; }
     int getMuteGroup() const noexcept { return startInfo.muteGroup; }
+    int getDrum() const noexcept { return startInfo.drum; }
+    bool isMutedBy (int note) const noexcept { return startInfo.muteNote1 == note || startInfo.muteNote2 == note; }
     uint64_t getOrder() const noexcept { return order; }
 
 private:

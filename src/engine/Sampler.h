@@ -43,6 +43,30 @@ public:
     void stopPreview() { stopPreviewPending = true; }
     std::atomic<int>& drumProgram (int drum) { return drumPrograms[(size_t) drum]; }
 
+    // ---- program management (PROGRAM mode)
+    void deleteProgram (int index);                  // the rest move down; at least one remains
+    void deleteAllPrograms();
+    void copyProgram (int from, int to);
+    // Pad assign: writes the master assign too when the program uses it
+    void setPadNote (int program, int pad, int note);
+    void setMasterAssign (int program, bool master);
+    void initPadAssign (int program, bool master);   // back to the default assignment
+    std::array<std::atomic<int>, numPads> masterPadNote;
+    // PURGE: sounds that no program uses
+    int countUnusedSounds() const;
+    int purgeUnusedSounds();                          // returns how many were removed
+    bool isSoundUsed (int index) const;
+
+    // ---- per drum MIDI settings (PROGRAM / DRUM screen)
+    struct DrumSettings
+    {
+        std::atomic<bool> receiveProgramChange { true };
+        std::atomic<bool> receiveVolume { true };
+        std::atomic<int> midiVolume { 127 };          // Current val.
+    };
+    std::array<DrumSettings, numDrums> drumSettings;
+    std::atomic<int> lastVelocity { 127 };            // "Velo:" fields show the last pad hit
+
     std::atomic<float> masterVolume { 0.8f };
 
     // Load a WAV/AIFF/FLAC file into sound memory (converted to float; keeps its rate).
@@ -51,6 +75,11 @@ public:
 private:
     void noteOn (int drum, int note, int velocity);
     void noteOff (int drum, int note);
+    void startLayer (int drum, int note, int velocity, NoteParams& np, Variation var);
+
+    // note variation received just before a note on (controllers 110 + 111), per drum
+    std::array<Variation, numDrums> pendingVar {};
+    std::array<int, numDrums> pendingVarHigh {};
 
     std::array<Voice, numVoices> voices;
     uint64_t voiceCounter = 0;

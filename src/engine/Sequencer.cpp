@@ -148,7 +148,19 @@ void Sequencer::finishHeldRecordings (Sequence& sq)
     recStart.fill (-1);
 }
 
-void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity)
+void Sequencer::noteOnOut (int channel, int note, int velocity, Variation v, int samplePos)
+{
+    if (! v.isNeutral())
+    {
+        int hi = 0, lo = 0;
+        encodeVariation (v, hi, lo);
+        outBuf.addEvent (juce::MidiMessage::controllerEvent (channel, varCcHigh, hi), samplePos);
+        outBuf.addEvent (juce::MidiMessage::controllerEvent (channel, varCcLow, lo), samplePos);
+    }
+    outBuf.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) juce::jlimit (1, 127, velocity)), samplePos);
+}
+
+void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity, Variation v)
 {
     const int64_t len = sq.lengthTicks();
     const int64_t raw = tick.load() + (tickFrac >= 0.5 ? 1 : 0);
@@ -161,7 +173,10 @@ void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity)
     }
     auto& tr = sq.tracks[(size_t) currentTrack];
     tr.used = true;
-    tr.insert ({ q, note, juce::jlimit (1, 127, velocity), -1, notePass });
+    NoteEvent e { q, note, juce::jlimit (1, 127, velocity), -1, notePass };
+    e.tune = v.value;
+    e.varType = v.type;
+    tr.insert (e);
     recStart[(size_t) note] = raw;
 }
 
@@ -186,19 +201,34 @@ void Sequencer::recordNoteOff (Sequence& sq, int note)
 void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq)
 {
     const auto& tr = sq.tracks[(size_t) currentTrack];
-    const int ch = tr.drum + 1; // pads / keyboards play the current track's drum
+    const int od = liveDrumOverride.load();
+    const int ch = (od >= 0 ? od : tr.drum) + 1; // pads / keyboards play the current track's drum
     const bool recording = playing.load() && getRecMode() != RecMode::none && countInLeft.load() <= 0;
+
+    if (m.isController())
+    {
+        const int cc = m.getControllerNumber(), val = m.getControllerValue();
+        if (cc == varCcHigh) { liveVarHigh = val; return; }
+        if (cc == varCcLow) { liveVar = decodeVariation (liveVarHigh, val); liveVarSet = true; return; }
+        if (cc == nvCtrl.load()) { nvSlider = val / 127.0f; return; } // external NOTE VARIATION slider
+    }
 
     if (m.isNoteOn())
     {
-        outBuf.addEvent (juce::MidiMessage::noteOn (ch, m.getNoteNumber(), m.getVelocity()), samplePos);
+        const int note = m.getNoteNumber();
+        // the note variation: sent with the note (16 LEVELS), or the slider for its assigned note
+        const auto v = liveVarSet ? liveVar : (note == nvNote.load() ? sliderVariation() : Variation {});
+        liveVarSet = false;
+        if (padToInternal.load())
+            noteOnOut (ch, note, m.getVelocity(), v, samplePos);
         emitToTrackOut (tr, m, samplePos);
         if (recording && ! eraseHeld.load())
-            recordNoteOn (sq, m.getNoteNumber(), m.getVelocity());
+            recordNoteOn (sq, note, m.getVelocity(), v);
     }
     else if (m.isNoteOff())
     {
-        outBuf.addEvent (juce::MidiMessage::noteOff (ch, m.getNoteNumber()), samplePos);
+        if (padToInternal.load())
+            outBuf.addEvent (juce::MidiMessage::noteOff (ch, m.getNoteNumber()), samplePos);
         emitToTrackOut (tr, m, samplePos);
         recordNoteOff (sq, m.getNoteNumber());
     }
@@ -269,7 +299,18 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
                 continue; // just recorded in this pass: it was already heard live
             const int vel = juce::jlimit (1, 127, it->velocity * tr.veloRatio / 100);
             const int64_t off = t + juce::jmax (1, it->duration < 0 ? 24 : it->duration);
-            outBuf.addEvent (juce::MidiMessage::noteOn (tr.drum + 1, it->note, (juce::uint8) vel), samplePos);
+            Variation v { it->varType, it->tune };
+            if (nvAfter.load() && it->note == nvNote.load())
+            {
+                // AFTER: the slider changes the assigned note of the sequence (and overdub records it)
+                v = sliderVariation();
+                if (mode == RecMode::overdub && ti == currentTrack && countInLeft.load() <= 0)
+                {
+                    it->varType = v.type;
+                    it->tune = v.value;
+                }
+            }
+            noteOnOut (tr.drum + 1, it->note, vel, v, samplePos);
             addOff (off, it->note, tr.drum + 1);
             if (tr.midiOut > 0)
             {
@@ -291,12 +332,16 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
                 if (note < 0)
                     continue;
                 const int vel = heldPadVelocity[(size_t) p].load();
-                outBuf.addEvent (juce::MidiMessage::noteOn (cur.drum + 1, note, (juce::uint8) vel), samplePos);
+                const auto v = note == nvNote.load() ? sliderVariation() : Variation {};
+                noteOnOut (cur.drum + 1, note, vel, v, samplePos);
                 addOff (t + grid / 2, note, cur.drum + 1);
                 if (mode != RecMode::none && countInLeft.load() <= 0 && ! eraseHeld.load())
                 {
                     cur.used = true;
-                    cur.insert ({ t, note, vel, grid / 2, pass });
+                    NoteEvent e { t, note, vel, grid / 2, pass };
+                    e.tune = v.value;
+                    e.varType = v.type;
+                    cur.insert (e);
                 }
             }
     }

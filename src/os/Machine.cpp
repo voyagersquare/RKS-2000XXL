@@ -2,6 +2,7 @@
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
+#include "ProgramScreens.h"
 
 namespace rks
 {
@@ -52,7 +53,19 @@ void Machine::showScreen (std::unique_ptr<Screen> s)
     for (auto& b : below) retired.push_back (std::move (b));
     below.clear();
     screen = std::move (s);
+    syncLiveDrum();
     requestRedraw();
+}
+
+int Machine::padDrumNow() const
+{
+    const int d = screen != nullptr ? screen->padDrum() : -1;
+    return d >= 0 ? d : sequencer.seq().tracks[(size_t) sequencer.currentTrack].drum;
+}
+
+void Machine::syncLiveDrum()
+{
+    sequencer.liveDrumOverride = screen != nullptr ? screen->padDrum() : -1;
 }
 
 void Machine::openWindow (std::unique_ptr<Screen> w)
@@ -60,6 +73,7 @@ void Machine::openWindow (std::unique_ptr<Screen> w)
     w->parent = screen.get();
     below.push_back (std::move (screen));
     screen = std::move (w);
+    syncLiveDrum();
     requestRedraw();
 }
 
@@ -70,6 +84,7 @@ void Machine::closeWindow()
     retired.push_back (std::move (screen));
     screen = std::move (below.back());
     below.pop_back();
+    syncLiveDrum();
     requestRedraw();
 }
 
@@ -95,6 +110,8 @@ void Machine::openMode (int digit)
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
     if (digit == 4)
         showScreen (std::make_unique<SampleScreen> (*this));
+    else if (digit == 6)
+        showScreen (std::make_unique<SelectDrumScreen> (*this));
     else if (digit >= 1 && digit <= 9)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
 }
@@ -122,9 +139,10 @@ juce::String Machine::noteLabel (int note)
     return juce::String (note) + "/---";
 }
 
-void Machine::auditionNote (int note, int velocity, int lengthMs)
+void Machine::auditionNote (int note, int velocity, int lengthMs, Variation v)
 {
-    sendNote (note, velocity, true);
+    syncLiveDrum();
+    sendNote (note, velocity, true, v);
     juce::Timer::callAfterDelay (lengthMs, [this, note] { sendNote (note, 0, false); });
 }
 
@@ -221,10 +239,21 @@ void Machine::handleButtonDown (const juce::String& id)
     else if (id == "FULL_LEVEL") fullLevel = ! fullLevel;
     else if (id == "16_LEVELS")
     {
-        // TODO: the real unit first shows the "Assign 16 levels" window (VELOCITY / NOTE VAR)
-        sixteenLevels = ! sixteenLevels;
+        // on: the "Assign 16 levels" window first (TurnON [F5]); off at once
         if (sixteenLevels)
-            sixteenLevelsNote = sampler.getProgram (sampler.drumProgram (track().drum)).padNote[(size_t) lastPadIndex];
+            sixteenLevels = false;
+        else if (dynamic_cast<SixteenLevelsScreen*> (screen.get()) == nullptr)
+        {
+            sixteenLevelsNote = sampler.getProgram (sampler.drumProgram (padDrumNow())).padNote[(size_t) lastPadIndex];
+            openWindow (std::make_unique<SixteenLevelsScreen> (*this));
+        }
+    }
+    else if (id == "AFTER")
+    {
+        if (shiftHeld)  // ASSIGN: what the NOTE VARIATION slider changes
+            showScreen (std::make_unique<NoteVariationAssignScreen> (*this));
+        else
+            sequencer.nvAfter = ! sequencer.nvAfter;
     }
 
     // ---- transport / recording
@@ -360,9 +389,17 @@ void Machine::buttonUp (const juce::String& id)
     requestRedraw();
 }
 
-void Machine::sendNote (int note, int velocity, bool on)
+void Machine::sendNote (int note, int velocity, bool on, Variation v)
 {
     const double ts = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (on && ! v.isNeutral())
+    {
+        // the note variation goes just before the note (the sequencer records it with the note)
+        int hi = 0, lo = 0;
+        encodeVariation (v, hi, lo);
+        midiOut.addMessageToQueue (juce::MidiMessage::controllerEvent (1, varCcHigh, hi).withTimeStamp (ts));
+        midiOut.addMessageToQueue (juce::MidiMessage::controllerEvent (1, varCcLow, lo).withTimeStamp (ts));
+    }
     auto m = on ? juce::MidiMessage::noteOn (1, note, (juce::uint8) juce::jlimit (1, 127, velocity))
                 : juce::MidiMessage::noteOff (1, note);
     m.setTimeStamp (ts);
@@ -372,17 +409,37 @@ void Machine::sendNote (int note, int velocity, bool on)
 void Machine::padDown (int pad, int velocity)
 {
     int note = 0;
+    Variation var;
     {
         const Lock sl (sequencer.lock);
+        syncLiveDrum();
         const int padIndex = padBank * 16 + pad;
-        auto& pgm = sampler.getProgram (sampler.drumProgram (track().drum));
+        auto& pgm = sampler.getProgram (sampler.drumProgram (padDrumNow()));
         note = pgm.padNote[(size_t) padIndex];
 
         if (sixteenLevels)
         {
-            // VELOCITY type: PAD 1 weakest .. PAD 16 strongest, all pads play the same note
+            // all 16 pads play the same note: VELOCITY PAD 1 weakest .. PAD 16 strongest,
+            // NOTE VAR 16 steps of the parameter (TUNING: semitones from the Original key pad)
             note = sixteenLevelsNote;
-            velocity = (pad + 1) * 127 / 16;
+            if (sixteenLevelsParam == 0)
+                velocity = (pad + 1) * 127 / 16;
+            else
+            {
+                if (fullLevel) velocity = 127;
+                const int t = sixteenLevelsType;
+                var.type = t;
+                if (t == (int) VarType::tuning)
+                    var.value = juce::jlimit (-120, 120, (pad - sixteenLevelsKeyPad) * 10);
+                else
+                {
+                    // the range set in the note variation assign window when it is the same parameter
+                    const bool same = sequencer.nvParam.load() == t;
+                    const int lo = same ? sequencer.nvLow.load() : varMin (t);
+                    const int hi = same ? sequencer.nvHigh.load() : varMax (t);
+                    var.value = lo + (hi - lo) * pad / 15;
+                }
+            }
         }
         else
         {
@@ -405,7 +462,7 @@ void Machine::padDown (int pad, int velocity)
     sequencer.heldPadNote[(size_t) pad] = note;
     // while erasing, the pads only select what to erase
     if (! sequencer.eraseHeld.load())
-        sendNote (note, velocity, true);
+        sendNote (note, velocity, true, var);
     heldPadNotes[pad] = note;
     requestRedraw();
 }
@@ -452,6 +509,7 @@ bool Machine::led (const juce::String& id)
                                  || dynamic_cast<NextSeqPadScreen*> (screen.get()) != nullptr
                                  || (sequencer.nextSeq >= 0 && blink);
     if (id == "16_LEVELS") return sixteenLevels;
+    if (id == "AFTER") return sequencer.nvAfter.load();
     if (id == "PLAY") return sequencer.isPlaying();
     if (id == "REC") return mode == RecMode::rec || (recArmed && blink) || (sequencer.isCountingIn() && mode == RecMode::rec && blink);
     if (id == "OVERDUB") return mode == RecMode::overdub || (overdubArmed && blink);

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <vector>
 
 namespace rks
 {
@@ -22,6 +23,33 @@ constexpr std::array<int, numPads> defaultPadNotes {
 
 enum class VoiceOverlap { poly, mono, noteOff };
 enum class DecayMode { end, start };
+// how a note generates sound (program ASSIGN screen, Mode:)
+enum class SoundMode { normal, simult, velSw, dcySw };
+constexpr int noteOff_ = 34;   // "--/OFF" in note fields (one below the drum note range)
+
+// Note variation (NOTE VARIATION slider, 16 LEVELS, the Tun: field of note events):
+// which parameter of the note is changed, and the value.
+enum class VarType { tuning, decay, attack, filter };
+struct Variation
+{
+    int type = 0;    // VarType
+    int value = 0;   // TUNING -120..120, DECAY / ATTACK 0..100, FILTER -50..50
+    bool isNeutral() const { return type == (int) VarType::tuning && value == 0; }
+};
+// the variation travels to the sampler as two controller messages just before the note on
+constexpr int varCcHigh = 110, varCcLow = 111;
+inline void encodeVariation (Variation v, int& high, int& low)
+{
+    const int u = juce::jlimit (0, 240, v.value + 120);
+    high = (v.type & 3) * 2 + (u >> 7);
+    low = u & 127;
+}
+inline Variation decodeVariation (int high, int low)
+{
+    return { (high >> 1) & 3, ((high & 1) << 7 | (low & 127)) - 120 };
+}
+inline int varMin (int type) { return type == (int) VarType::tuning ? -120 : (type == (int) VarType::filter ? -50 : 0); }
+inline int varMax (int type) { return type == (int) VarType::tuning ? 120 : (type == (int) VarType::filter ? 50 : 100); }
 
 // Parameters of one note in a drum program. Edited on the message thread and read
 // by the audio thread at note-on, so every field is atomic.
@@ -43,6 +71,36 @@ struct NoteParams
     std::atomic<int> muteGroup { 0 };      // 0 = off, 1..32
     std::atomic<int> level { 100 };        // mixer level 0..100
     std::atomic<int> pan { 0 };            // -50 (L) .. 50 (R)
+    // Mode: NORMAL / SIMULT (also play notes) / VEL SW / DCY SW (If over: .. use: note)
+    std::atomic<int> soundMode { (int) SoundMode::normal };
+    std::atomic<int> optNote1 { noteOff_ }, optNote2 { noteOff_ };
+    std::atomic<int> optOver1 { 44 }, optOver2 { 88 };
+    // Velo >> attack / start / pitch
+    std::atomic<int> veloAttack { 0 };     // 0..100
+    std::atomic<int> veloStart { 0 };      // 0..100
+    std::atomic<int> veloPitch { 0 };      // -120..120
+    // Mute assign: this note stops when one of these notes plays
+    std::atomic<int> muteNote1 { noteOff_ }, muteNote2 { noteOff_ };
+
+    void copyFrom (const NoteParams& o)
+    {
+        for (auto f : allFields())
+            (this->*f).store ((o.*f).load());
+    }
+
+    static const std::vector<std::atomic<int> NoteParams::*>& allFields()
+    {
+        static const std::vector<std::atomic<int> NoteParams::*> f {
+            &NoteParams::sampleIndex, &NoteParams::tune, &NoteParams::attack, &NoteParams::decay,
+            &NoteParams::decayMode, &NoteParams::filterFreq, &NoteParams::filterRes,
+            &NoteParams::filterEnvAmount, &NoteParams::filterAttack, &NoteParams::filterDecay,
+            &NoteParams::velToLevel, &NoteParams::velToFilter, &NoteParams::voiceOverlap,
+            &NoteParams::muteGroup, &NoteParams::level, &NoteParams::pan, &NoteParams::soundMode,
+            &NoteParams::optNote1, &NoteParams::optNote2, &NoteParams::optOver1, &NoteParams::optOver2,
+            &NoteParams::veloAttack, &NoteParams::veloStart, &NoteParams::veloPitch,
+            &NoteParams::muteNote1, &NoteParams::muteNote2 };
+        return f;
+    }
 
     void reset()
     {
@@ -50,12 +108,16 @@ struct NoteParams
         filterFreq = 100; filterRes = 0; filterEnvAmount = 0; filterAttack = 0; filterDecay = 0;
         velToLevel = 100; velToFilter = 0; voiceOverlap = (int) VoiceOverlap::poly;
         muteGroup = 0; level = 100; pan = 0;
+        soundMode = (int) SoundMode::normal; optNote1 = optNote2 = noteOff_; optOver1 = 44; optOver2 = 88;
+        veloAttack = 0; veloStart = 0; veloPitch = 0; muteNote1 = muteNote2 = noteOff_;
     }
 };
 
 struct Program
 {
     juce::String name { "NewPgm-A" };
+    int programChange = 1;        // MIDI program change 1..128 that selects it
+    bool masterAssign = false;    // Pad assign: MASTER (pads follow the master assign)
     std::array<NoteParams, numDrumNotes> notes;
     std::array<std::atomic<int>, numPads> padNote;
 
@@ -65,12 +127,34 @@ struct Program
             padNote[(size_t) i] = defaultPadNotes[(size_t) i];
     }
 
-    void reset (const juce::String& newName)
+    void reset (const juce::String& newName, int pgmChange = 1)
     {
         name = newName;
+        programChange = pgmChange;
+        masterAssign = false;
         for (auto& n : notes) n.reset();
         for (int i = 0; i < numPads; ++i)
             padNote[(size_t) i] = defaultPadNotes[(size_t) i];
+    }
+
+    void copyFrom (const Program& o)
+    {
+        name = o.name;
+        programChange = o.programChange;
+        masterAssign = o.masterAssign;
+        for (size_t i = 0; i < notes.size(); ++i)
+            notes[i].copyFrom (o.notes[i]);
+        for (size_t i = 0; i < padNote.size(); ++i)
+            padNote[i] = o.padNote[i].load();
+    }
+
+    // the first pad playing a note, -1 if none
+    int padForNote (int midiNote) const
+    {
+        for (int i = 0; i < numPads; ++i)
+            if (padNote[(size_t) i] == midiNote)
+                return i;
+        return -1;
     }
 
     NoteParams* forNote (int midiNote)

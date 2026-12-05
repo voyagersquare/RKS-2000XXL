@@ -37,6 +37,8 @@ public:
     // live screens (meters...): redrawn on every frame, tick() runs before each redraw
     virtual bool animates() const { return false; }
     virtual void tick() {}
+    // the drum the pads play while this screen is shown (-1 = the current track's)
+    virtual int padDrum() const { return parent != nullptr ? parent->padDrum() : -1; }
 
     // a window opened over another screen draws that screen first
     Screen* parent = nullptr;

@@ -204,6 +204,57 @@ int main()
         r.stop();
     }
 
+    // ---- 10. NOTE VARIATION: the slider's value goes with the assigned note (and is recorded);
+    //          AFTER changes that note of the sequence, overdub records it
+    {
+        Rig r;
+        r.s.nvNote = 37;
+        r.s.nvParam = (int) VarType::tuning;
+        r.s.nvLow = -120;
+        r.s.nvHigh = 120;
+        r.s.nvSlider = 1.0f;
+        r.play (true, RecMode::overdub);
+        r.run (60); // count-in
+        bool sawVar = false;
+        r.run (1, [] (int, juce::MidiBuffer& m) { m.addEvent (juce::MidiMessage::noteOn (1, 37, (juce::uint8) 100), 0); });
+        r.run (1, [] (int, juce::MidiBuffer& m) { m.addEvent (juce::MidiMessage::noteOff (1, 37), 0); });
+        r.stop();
+        auto ev = r.events();
+        CHECK (ev.size() == 1);
+        if (! ev.empty())
+        {
+            CHECK (ev[0].varType == (int) VarType::tuning);
+            CHECK (ev[0].tune == 120);
+        }
+
+        // playback: controller pair just before the note on
+        r.s.nvSlider = 0.0f;
+        r.s.nvAfter = true;
+        r.play (true, RecMode::overdub);
+        for (int b = 0; b < 200 && ! sawVar; ++b)
+        {
+            juce::MidiBuffer m;
+            r.s.process (m, block);
+            int hi = -1, lo = -1;
+            for (const auto meta : m)
+            {
+                const auto msg = meta.getMessage();
+                if (msg.isController() && msg.getControllerNumber() == varCcHigh) hi = msg.getControllerValue();
+                if (msg.isController() && msg.getControllerNumber() == varCcLow) lo = msg.getControllerValue();
+                if (msg.isNoteOn() && msg.getNoteNumber() == 37 && hi >= 0 && lo >= 0)
+                {
+                    const auto v = decodeVariation (hi, lo);
+                    CHECK (v.value == -120); // AFTER: the slider (now at the bottom), not the recorded +120
+                    sawVar = true;
+                }
+            }
+        }
+        CHECK (sawVar);
+        r.stop();
+        ev = r.events();
+        CHECK (! ev.empty() && ev[0].tune == -120); // overdub recorded the slider
+    }
+
     std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }

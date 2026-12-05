@@ -137,8 +137,7 @@ void loadDefaultKit (Sampler& sampler)
         }
     }
     // open hat is cut by the closed hat (pad A03 cuts A04's sound, like a real kit)
-    if (auto* np = pgm.forNote (pgm.padNote[2])) np->muteGroup = 1;
-    if (auto* np = pgm.forNote (pgm.padNote[3])) np->muteGroup = 1;
+    if (auto* np = pgm.forNote (pgm.padNote[3])) np->muteNote1 = pgm.padNote[2].load(); // Mute assign
 }
 
 } // namespace rks

@@ -80,9 +80,10 @@ void StepEditScreen::draw (LcdScreen& lcd)
                                          juce::String (e.tune).paddedLeft (' ', 4),
                                          juce::String (juce::jmax (1, e.duration)).paddedLeft (' ', 4),
                                          juce::String (e.velocity).paddedLeft (' ', 3) };
+        static const char* varLabels[4] = { "Tun:", "Dcy:", "Atk:", "Fil:" }; // note variation type
         for (int c = 0; c < 4; ++c)
         {
-            lcd.text (cols[c].x, y, cols[c].label);
+            lcd.text (cols[c].x, y, c == 1 ? varLabels[e.varType & 3] : cols[c].label);
             const int vx = cols[c].x + (int) strlen (cols[c].label) * LcdScreen::charW;
             lcd.text (vx, y, values[c].paddedRight (' ', cols[c].width), row == r + 1 && col == c);
         }
@@ -128,7 +129,16 @@ void StepEditScreen::onWheel (int steps)
         switch (col)
         {
             case 0: e->note = juce::jlimit (firstDrumNote, firstDrumNote + numDrumNotes - 1, e->note + steps); break;
-            case 1: e->tune = juce::jlimit (-120, 120, e->tune + steps); break;
+            case 1:
+                if (M.isShiftHeld())
+                {
+                    // SHIFT: the parameter (TUNING / DECAY / ATTACK / FILTER)
+                    e->varType = juce::jlimit (0, 3, e->varType + steps);
+                    e->tune = juce::jlimit (varMin (e->varType), varMax (e->varType), e->varType == (int) VarType::decay ? 5 : 0);
+                }
+                else
+                    e->tune = juce::jlimit (varMin (e->varType), varMax (e->varType), e->tune + steps);
+                break;
             case 2: e->duration = juce::jlimit (1, 9999, juce::jmax (1, e->duration) + steps * (M.isShiftHeld() ? 24 : 1)); break;
             case 3: e->velocity = juce::jlimit (1, 127, e->velocity + steps); break;
             default: break;
@@ -194,7 +204,8 @@ void StepEditScreen::onFunction (int f)
             for (int i : eventsHere())
             {
                 const auto& ev = tr.events[(size_t) i];
-                M.auditionNote (ev.note, ev.velocity, juce::jlimit (60, 2000, (int) (ev.duration * 60000.0 / (M.tempo() * Sequencer::ppq))));
+                M.auditionNote (ev.note, ev.velocity, juce::jlimit (60, 2000, (int) (ev.duration * 60000.0 / (M.tempo() * Sequencer::ppq))),
+                               Variation { ev.varType, ev.tune });
             }
             break;
         default: break;

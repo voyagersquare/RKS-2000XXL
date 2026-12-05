@@ -108,10 +108,10 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   Sq, Now, tempo (SEQ/MAS), Timing, Tsig, Count, Loop, Bars, Tr, ON, Pgm, S:DRUM/MIDI, Velo%.
   Unos brojeva numeričkim tipkama i ENTER (npr. tempo `1205` → 120.5).
 - Sampler: 32 glasa s krađom glasova, 12 dB/okt rezonantni low-pass filtar po glasu,
-  attack/decay ovojnice (Dcy md END/START), POLY/MONO/NOTE OFF, mute grupe, panorama.
+  attack/decay ovojnice (Dcy md END/START), POLY/MONO/NOTE OFF, Mute Assign, panorama.
 - Zadana dodjela nota padovima kao na originalu (A01 = 37, A02 = 36, A03 = 42 …).
 - Ugrađeni sintetizirani drum kit na banci A, pa padovi sviraju odmah.
-- FULL LEVEL, 16 LEVELS (brzina udarca), PAD BANK A–D, TAP TEMPO.
+- FULL LEVEL, 16 LEVELS, PAD BANK A–D, TAP TEMPO.
 - **Sekvencer (v0.2):** 99 sekvenci × 64 tracka, 96 PPQ, REC/OVERDUB, timing correct, count-in,
   automatski OVERDUB u petlji, produživanje taktova pri snimanju bez petlje, NOTE REPEAT,
   ERASE u stvarnom vremenu, UNDO SEQ, STEP < > (SHIFT = prethodni/sljedeći događaj), BAR << >> (SHIFT = početak/kraj),
@@ -124,6 +124,20 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
 - **TRACK MUTE**, **SOLO**, **NEXT SEQ** (ulančavanje, SUDDEN, PAD), **Timing Correct** prozor sa swingom.
 - **v0.3:** izbornik Datoteka, projekti (.rksp), ASIO, MIDI postavke, SAMPLE ekran (sampling s ulaza
   ili sa zvuka PC-a, KEEP or RETRY), prozor za imena, hrvatski raspored tipkovnice i slova Č Ć Ž Đ Š na LCD-u.
+- **PROGRAM (SHIFT + 6, v0.4):** odabir DRUM 1–4, zatim stranice na F tipkama:
+  - ASSIGN: pad → nota, nota → zvuk, Pad assign PROGRAM/MASTER, Mode NORMAL / SIMULT (do 3 zvuka) /
+    VEL SW / DCY SW (promjena zvuka po jačini udarca ili decayu).
+  - PARAMS: Tune, Attack, Decay, Dcy md, Freq, Reson, Voice overlap.
+  - DRUM: Pad to internal sound, Program Change i MIDI volume RECEIVE/IGNORE.
+  - PURGE: brisanje zvukova koje ne koristi nijedan program.
+  - AUTO: kromatska dodjela jednog zvuka svim padovima.
+  - OPEN WINDOW otvara prozore: Program (ime, program change, DELETE / NEW / COPY), Assignment View,
+    Initialize Pad Assign, Copy Note Parameters, Velo>>Env, Velo/Env>>Filter, Velo>>Pitch i Mute Assign.
+- **NOTE VARIATION:** klizač mijenja TUNING / DECAY / ATTACK / FILTER dodijeljene note.
+  - SHIFT + AFTER otvara prozor za dodjelu: nota, parametar, raspon i MIDI controller.
+  - AFTER: klizač djeluje i na sekvencu, a u OVERDUB načinu se snima.
+  - Vrijednost se snima s notom i vidi u STEP EDIT polju Tun/Dcy/Atk/Fil (SHIFT + kotač mijenja vrstu).
+- **16 LEVELS:** prozor Assign 16 levels, u kojem se bira VELOCITY ili NOTE VAR (TUNING od Original key pada, DECAY, ATTACK, FILTER).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

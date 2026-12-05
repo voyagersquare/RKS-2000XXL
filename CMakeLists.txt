@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(RKS2000XXL VERSION 0.3.0 LANGUAGES C CXX)
+project(RKS2000XXL VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ target_sources(RKS2000XXL PRIVATE
     src/os/SampleScreen.cpp
     src/os/SequencerScreens.cpp
     src/os/StepEditScreen.cpp
+    src/os/ProgramScreens.cpp
     src/os/EditSequenceScreen.cpp
     src/os/Project.cpp
     src/engine/Recorder.cpp

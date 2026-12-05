@@ -29,7 +29,7 @@ public:
     void padDown (int pad /*0..15, PAD 1..16*/, int velocity);
     void padUp (int pad);
     void dataWheel (int steps);
-    void setNoteVariation (float v01) { noteVariation = v01; }
+    void setNoteVariation (float v01) { sequencer.nvSlider = v01; }
     void setMainVolume (float v01);
     void setRecGain (float v01) { recGain = v01; recorder.gain = 4.0f * v01 * v01; } // centre = unity, max +12 dB
 
@@ -55,7 +55,7 @@ public:
     // "38/A06": note number and the first pad of the current track's program playing it
     juce::String noteLabel (int note);
     // plays a note on the current track's drum (step edit PLAY, auditions)
-    void auditionNote (int note, int velocity, int lengthMs = 300);
+    void auditionNote (int note, int velocity, int lengthMs = 300, Variation v = {});
     // the window shows the SAMPLE screen etc. on request (File menu)
     void openModeScreen (int digit) { { const juce::SpinLock::ScopedLockType sl (sequencer.lock); openMode (digit); } requestRedraw(); }
 
@@ -71,6 +71,9 @@ public:
     bool fullLevel = false;
     bool sixteenLevels = false;
     int sixteenLevelsNote = 37;
+    int sixteenLevelsParam = 0;   // 0 VELOCITY, 1 NOTE VAR
+    int sixteenLevelsType = 0;    // VarType for NOTE VAR
+    int sixteenLevelsKeyPad = 3;  // Original key pad (TUNING), 0..15
 
     void showMainScreen();
     void showScreen (std::unique_ptr<Screen> s);
@@ -81,7 +84,9 @@ public:
 private:
     void handleButtonDown (const juce::String& id);
     void startTransport (bool fromStart);
-    void sendNote (int note, int velocity, bool on);
+    void sendNote (int note, int velocity, bool on, Variation v = {});
+    void syncLiveDrum();          // pads play the drum of the screen shown (PROGRAM mode)
+    int padDrumNow() const;
     void openMode (int digit);
 
     juce::MidiMessageCollector& midiOut;
@@ -94,7 +99,7 @@ private:
     bool recArmed = false, overdubArmed = false;
     bool eraseLatched = false;
     bool tapHeld = false;
-    float noteVariation = 0.5f, recGain = 0.5f;
+    float recGain = 0.5f;
     std::map<int, int> heldPadNotes; // pad (0..15) -> note sent
     std::vector<double> tapTimes;
 

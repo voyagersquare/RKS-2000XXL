@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SequenceData.h"
+#include "Program.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
@@ -89,12 +90,31 @@ public:
     std::array<std::atomic<int>, 16> heldPadNote;  // -1 = pad not held
     std::array<std::atomic<int>, 16> heldPadVelocity;
 
+    // NOTE VARIATION slider: the assign window (SHIFT + AFTER) and the AFTER key
+    std::atomic<int> nvNote { 37 };          // Assign note 35..98, noteOff_ = OFF
+    std::atomic<int> nvParam { 0 };          // VarType
+    std::atomic<int> nvLow { -120 }, nvHigh { 120 };
+    std::atomic<int> nvCtrl { -1 };          // controller that moves the slider (-1 = OFF)
+    std::atomic<bool> nvAfter { false };     // AFTER: the slider also changes the sequence's notes
+    std::atomic<float> nvSlider { 0.5f };    // 0..1
+    Variation sliderVariation() const
+    {
+        const float v = nvSlider.load();
+        return { nvParam.load(), (int) std::lround (nvLow.load() + (nvHigh.load() - nvLow.load()) * v) };
+    }
+    // DRUM screen "Pad to internal sound": OFF = pads (and MIDI in) do not play the sampler
+    std::atomic<bool> padToInternal { true };
+    // PROGRAM mode: live notes play the drum being edited (-1 = the current track's drum)
+    std::atomic<int> liveDrumOverride { -1 };
+
 private:
     struct PendingOff { int64_t tick; int note; int channel; int port; };
 
     void onTick (Sequence& sq, int64_t t, int samplePos);
     void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq);
-    void recordNoteOn (Sequence& sq, int note, int velocity);
+    void recordNoteOn (Sequence& sq, int note, int velocity, Variation v);
+    // note on to the sampler, with its note variation sent just before it
+    void noteOnOut (int channel, int note, int velocity, Variation v, int samplePos);
     void recordNoteOff (Sequence& sq, int note);
     void addOff (int64_t offTick, int note, int channel, int port = 0);
     void emit (int port, const juce::MidiMessage& m, int samplePos);
@@ -112,6 +132,9 @@ private:
     std::atomic<bool> startFresh { false };
     double tickFrac = 0.0;
     int pass = 0;
+    Variation liveVar;                  // sent by the panel with the next live note (16 LEVELS)
+    int liveVarHigh = 0;
+    bool liveVarSet = false;
 
     juce::MidiBuffer outBuf;
     juce::MidiBuffer portBuf[2];        // MIDI OUT A / B

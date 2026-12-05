@@ -42,7 +42,7 @@ void Voice::start (const StartInfo& info, uint64_t startOrder)
     // pitch: sample rate conversion + tune (sound tune + note tune)
     const double semis = (info.tune + s.tune) / 10.0;
     step = (s.sampleRate / outRate) * std::pow (2.0, semis / 12.0);
-    pos = (double) juce::jlimit (0, juce::jmax (0, s.numFrames() - 1), s.start);
+    pos = (double) juce::jlimit (0, juce::jmax (0, s.numFrames() - 1), s.start + juce::jmax (0, info.startOffset));
 
     // amplitude envelope
     const double att = attackSeconds (info.attack);

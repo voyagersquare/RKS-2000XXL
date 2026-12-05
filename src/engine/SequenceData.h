@@ -15,7 +15,8 @@ struct NoteEvent
     int velocity = 100;   // 1..127
     int duration = 24;    // ticks
     int pass = -1;        // recording pass that created it (to avoid double triggering while recording)
-    int tune = 0;         // note variation (Tun:), 1/10 semitones, -120..120
+    int tune = 0;         // note variation value (Tun:), see Variation in Program.h
+    int varType = 0;      // note variation parameter (VarType): TUNING / DECAY / ATTACK / FILTER
 };
 
 struct Track

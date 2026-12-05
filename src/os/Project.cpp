@@ -17,6 +17,11 @@ const std::pair<const char*, std::atomic<int> NoteParams::*> noteFields[] = {
     { "velLevel", &NoteParams::velToLevel },{ "velFilter", &NoteParams::velToFilter },
     { "overlap", &NoteParams::voiceOverlap },{ "muteGroup", &NoteParams::muteGroup },
     { "level", &NoteParams::level },        { "pan", &NoteParams::pan },
+    { "mode", &NoteParams::soundMode },     { "opt1", &NoteParams::optNote1 },
+    { "opt2", &NoteParams::optNote2 },      { "over1", &NoteParams::optOver1 },
+    { "over2", &NoteParams::optOver2 },     { "veloAttack", &NoteParams::veloAttack },
+    { "veloStart", &NoteParams::veloStart },{ "veloPitch", &NoteParams::veloPitch },
+    { "mute1", &NoteParams::muteNote1 },    { "mute2", &NoteParams::muteNote2 },
 };
 
 juce::String soundPath (int i) { return "sounds/" + juce::String (i + 1).paddedLeft ('0', 3) + ".wav"; }
@@ -47,6 +52,13 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     }
     set->setAttribute ("shiftEarlier", sq.shiftEarlier);
     set->setAttribute ("shiftAmount", sq.shiftAmount);
+    {
+        auto* nv = set->createNewChildElement ("NOTEVARIATION");
+        nv->setAttribute ("note", sq.nvNote.load()); nv->setAttribute ("param", sq.nvParam.load());
+        nv->setAttribute ("low", sq.nvLow.load()); nv->setAttribute ("high", sq.nvHigh.load());
+        nv->setAttribute ("ctrl", sq.nvCtrl.load()); nv->setAttribute ("after", sq.nvAfter.load());
+    }
+    set->setAttribute ("padToInternal", sq.padToInternal.load());
 
     auto* snds = root->createNewChildElement ("SOUNDS");
     for (int i = 0; i < sampler.getNumSounds(); ++i)
@@ -69,12 +81,27 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     auto* pgms = root->createNewChildElement ("PROGRAMS");
     pgms->setAttribute ("count", sampler.getNumPrograms());
     for (int d = 0; d < Sampler::numDrums; ++d)
-        pgms->setAttribute ("drum" + juce::String (d + 1), sampler.drumProgram (d).load());
+    {
+        const auto ds = "drum" + juce::String (d + 1);
+        const auto& st = sampler.drumSettings[(size_t) d];
+        pgms->setAttribute (ds, sampler.drumProgram (d).load());
+        pgms->setAttribute (ds + "PgmChange", st.receiveProgramChange.load());
+        pgms->setAttribute (ds + "Volume", st.receiveVolume.load());
+        pgms->setAttribute (ds + "VolumeValue", st.midiVolume.load());
+    }
+    {
+        juce::StringArray pads;
+        for (auto& n : sampler.masterPadNote)
+            pads.add (juce::String (n.load()));
+        pgms->setAttribute ("masterPads", pads.joinIntoString (","));
+    }
     for (int p = 0; p < sampler.getNumPrograms(); ++p)
     {
         auto& pg = sampler.getProgram (p);
         auto* pe = pgms->createNewChildElement ("PROGRAM");
         pe->setAttribute ("name", pg.name);
+        pe->setAttribute ("pgmChange", pg.programChange);
+        pe->setAttribute ("master", pg.masterAssign);
         juce::StringArray pads;
         for (auto& n : pg.padNote)
             pads.add (juce::String (n.load()));
@@ -125,7 +152,8 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
             for (const auto& e : tr.events)
                 {
                 ev << juce::String (e.tick) << ',' << e.note << ',' << e.velocity << ',' << juce::jmax (1, e.duration);
-                if (e.tune != 0) ev << ',' << e.tune;
+                if (e.tune != 0 || e.varType != 0) ev << ',' << e.tune;
+                if (e.varType != 0) ev << ',' << e.varType;
                 ev << ';';
             }
             te->addTextElement (ev);
@@ -134,7 +162,7 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     return root;
 }
 
-bool getBool (const juce::XmlElement& e, const char* name, bool def) { return e.getBoolAttribute (name, def); }
+bool getBool (const juce::XmlElement& e, juce::StringRef name, bool def) { return e.getBoolAttribute (name, def); }
 } // namespace
 
 juce::int64 fingerprint (Sampler& sampler, Sequencer& sequencer)
@@ -217,6 +245,13 @@ void clear (Sampler& sampler, Sequencer& sequencer)
         sequencer.sequences[(size_t) i] = Sequencer::blankSequence (i);
     sequencer.soloTrack = -1;
     sequencer.nextSeq = -1;
+    sequencer.nvNote = 37;
+    sequencer.nvParam = 0;
+    sequencer.nvLow = -120;
+    sequencer.nvHigh = 120;
+    sequencer.nvCtrl = -1;
+    sequencer.nvAfter = false;
+    sequencer.padToInternal = true;
     sequencer.currentSeq = 0;
     sequencer.currentTrack = 0;
     sequencer.locate (0);
@@ -303,7 +338,8 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                     e.note = juce::jlimit (0, 127, f[1].getIntValue());
                     e.velocity = juce::jlimit (1, 127, f[2].getIntValue());
                     e.duration = juce::jmax (1, f[3].getIntValue());
-                    e.tune = f.size() > 4 ? juce::jlimit (-120, 120, f[4].getIntValue()) : 0;
+                    e.varType = f.size() > 5 ? juce::jlimit (0, 3, f[5].getIntValue()) : 0;
+                    e.tune = f.size() > 4 ? juce::jlimit (varMin (e.varType), varMax (e.varType), f[4].getIntValue()) : 0;
                     tr.events.push_back (e);
                 }
                 std::stable_sort (tr.events.begin(), tr.events.end(),
@@ -324,7 +360,8 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
             if (p >= Sampler::maxPrograms)
                 break;
             auto& pg = sampler.getProgram (p);
-            pg.reset (pe->getStringAttribute ("name", "NewPgm"));
+            pg.reset (pe->getStringAttribute ("name", "NewPgm"), juce::jlimit (1, 128, pe->getIntAttribute ("pgmChange", p + 1)));
+            pg.masterAssign = getBool (*pe, "master", false);
             auto pads = juce::StringArray::fromTokens (pe->getStringAttribute ("pads"), ",", {});
             for (int i = 0; i < juce::jmin (numPads, pads.size()); ++i)
                 pg.padNote[(size_t) i] = juce::jlimit (firstDrumNote, firstDrumNote + numDrumNotes - 1, pads[i].getIntValue());
@@ -337,8 +374,17 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         }
         sampler.setNumPrograms (juce::jmax (1, p));
         for (int d = 0; d < Sampler::numDrums; ++d)
-            sampler.drumProgram (d) = juce::jlimit (0, sampler.getNumPrograms() - 1,
-                                                    pgms->getIntAttribute ("drum" + juce::String (d + 1), 0));
+        {
+            const auto ds = "drum" + juce::String (d + 1);
+            auto& st = sampler.drumSettings[(size_t) d];
+            sampler.drumProgram (d) = juce::jlimit (0, sampler.getNumPrograms() - 1, pgms->getIntAttribute (ds, 0));
+            st.receiveProgramChange = getBool (*pgms, ds + "PgmChange", true);
+            st.receiveVolume = getBool (*pgms, ds + "Volume", true);
+            st.midiVolume = juce::jlimit (0, 127, pgms->getIntAttribute (ds + "VolumeValue", 127));
+        }
+        auto master = juce::StringArray::fromTokens (pgms->getStringAttribute ("masterPads"), ",", {});
+        for (int i = 0; i < juce::jmin (numPads, master.size()); ++i)
+            sampler.masterPadNote[(size_t) i] = juce::jlimit (firstDrumNote, firstDrumNote + numDrumNotes - 1, master[i].getIntValue());
     }
 
     const Lock sl (sequencer.lock);
@@ -369,6 +415,17 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         }
         sequencer.shiftEarlier = getBool (*set, "shiftEarlier", true);
         sequencer.shiftAmount = juce::jlimit (0, 24, set->getIntAttribute ("shiftAmount", 0));
+        if (auto* nv = set->getChildByName ("NOTEVARIATION"))
+        {
+            sequencer.nvNote = juce::jlimit (noteOff_, firstDrumNote + numDrumNotes - 1, nv->getIntAttribute ("note", 37));
+            sequencer.nvParam = juce::jlimit (0, 3, nv->getIntAttribute ("param", 0));
+            const int t = sequencer.nvParam;
+            sequencer.nvLow = juce::jlimit (varMin (t), varMax (t), nv->getIntAttribute ("low", varMin (t)));
+            sequencer.nvHigh = juce::jlimit (varMin (t), varMax (t), nv->getIntAttribute ("high", varMax (t)));
+            sequencer.nvCtrl = juce::jlimit (-1, 127, nv->getIntAttribute ("ctrl", -1));
+            sequencer.nvAfter = getBool (*nv, "after", false);
+        }
+        sequencer.padToInternal = getBool (*set, "padToInternal", true);
     }
     sequencer.locate (0);
     return juce::Result::ok();

@@ -30,6 +30,8 @@ public:
     void padUp (int pad);
     void dataWheel (int steps);
     void setNoteVariation (float v01);
+    // MIDIsw: a MIDI controller pressed / released as a foot switch (function: Sequencer::midiSwFunctionNames)
+    void midiSwitch (int function, bool down);
     void setMainVolume (float v01);
     void setRecGain (float v01) { recGain = v01; recorder.gain = 4.0f * v01 * v01; } // centre = unity, max +12 dB
 

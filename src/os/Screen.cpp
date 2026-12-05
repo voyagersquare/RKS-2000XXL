@@ -109,6 +109,9 @@ void WindowScreen::draw (LcdScreen& lcd)
     FieldScreen::draw (lcd);
     for (int i = 0; i < lines.size(); ++i)
         lcd.text (6, 10 + 10 * (fieldRows + i), lines[i]);
+    for (const int y : separators)
+        for (int x = 8; x < 240; x += 2)
+            lcd.set (x, y, true);
     lcd.vline (0, 0, 49);
     lcd.vline (247, 0, 49);
     lcd.fillRect (0, 50, 248, 10, false);

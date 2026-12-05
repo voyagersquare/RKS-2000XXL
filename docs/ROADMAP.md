@@ -38,7 +38,7 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [x] LOAD / SAVE (SHIFT+3, SHIFT+ENTER): .SND, .PGM, .APS, .MID, .WAV; .ALL učitavanje
 - [ ] SAVE .ALL (sve sekvence i pjesme)
 - [x] SONG mode (SHIFT+1): 20 pjesama × 250 koraka, loop, convert u sekvencu
-- [ ] MIDI/SYNC (SHIFT+9): MIDI clock, MTC, MMC; MIDI izlaz po tracku
+- [x] MIDI/SYNC (SHIFT+9): MIDI clock, MTC, MMC (ulaz i izlaz), MIDIsw, MIDI Input / Output prozori
 
 ## Kasnije
 - [ ] Resample / bit-reduce / time-stretch (offline DSP alati)

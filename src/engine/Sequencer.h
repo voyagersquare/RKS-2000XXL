@@ -26,8 +26,9 @@ public:
     Sequencer();
 
     void prepare (double sampleRate, int maxBlockSize);
-    // `midi` in: live notes (pads, MIDI keyboards); out: everything the sampler must play.
-    void process (juce::MidiBuffer& midi, int numSamples);
+    // `midi` in: live notes from the panel (pads); out: everything the sampler must play.
+    // `external`: what came from the MIDI IN ports (keyboards, clock, time code, MMC).
+    void process (juce::MidiBuffer& midi, int numSamples, const juce::MidiBuffer* external = nullptr);
     // what the last process() call sent to MIDI OUT A (0) / B (1): tracks with a MIDI channel
     const juce::MidiBuffer& getMidiOut (int port) const { return portBuf[port & 1]; }
     // adds the metronome click rendered by the last process() call
@@ -50,6 +51,44 @@ public:
     int soloTrack = -1;      // SOLO: only this track plays (-1 = off)
     int nextSeq = -1;        // NEXT SEQ: plays after the current one ends (-1 = none)
     std::atomic<bool> suddenRequested { false }; // NEXT SEQ "SUDDEN": switch now
+
+    // ---- MIDI/SYNC (SHIFT + 9)
+    enum SyncMode { syncOff = 0, syncMidiClock, syncTimeCode };
+    static const juce::StringArray syncModeNames;    // OFF, MIDI CLOCK, TIME CODE
+    static const juce::StringArray frameRateNames;   // 24, 25, 30D, 30
+    std::atomic<int> syncInMode { syncOff };
+    std::atomic<int> syncInPort { 0 };       // In: 1 / 2 (every MIDI input of the PC is listened to)
+    std::atomic<int> syncOutMode { syncOff };
+    std::atomic<int> syncOutPorts { 0 };     // Out: 0 A, 1 B, 2 A/B
+    std::atomic<int> shiftEarlyMs { 0 };     // MIDI clock in: plays this much earlier
+    std::atomic<int> frameRate { 1 };        // time code: index into frameRateNames
+    std::atomic<bool> receiveMmc { false }, sendMmc { false };
+    // a REC / OVERDUB armed while waiting for an external start
+    std::atomic<int> slaveRecMode { 0 };
+    bool isSlave() const { return syncInMode.load() != syncOff; }
+
+    // MIDI Input window (MAIN, OPEN WINDOW on S:)
+    static const juce::StringArray filterTypeNames;  // NOTES ... EXCLUSIVE, then the 128 controllers
+    std::atomic<int> receiveCh { -1 };      // -1 = ALL, 0..15
+    std::atomic<bool> progChangeToSeq { false };
+    std::atomic<bool> sustainToDuration { true };
+    std::atomic<bool> midiFilter { false };
+    std::array<std::atomic<bool>, 6 + 128> filterPass;
+
+    // MIDI Output window (MAIN, OPEN WINDOW on the MIDI channel)
+    static const juce::StringArray softThruNames;    // OFF, AS TRACK, OMNI-A, OMNI-B, OMNI-AB
+    std::atomic<int> softThru { 1 };
+    std::array<juce::String, 32> deviceNames;        // 1A..16A, 1B..16B (message thread)
+    std::atomic<bool> panicRequested { false };
+
+    // MIDI monitor: channels that had activity since the monitor last looked (bit per channel)
+    std::atomic<uint32_t> inActivity { 0 };
+    std::atomic<uint64_t> outActivity { 0 };         // bits 0..15 port A, 16..31 port B
+
+    // MIDIsw: 4 controllers that work as foot switches (-1 = OFF)
+    static const juce::StringArray midiSwFunctionNames;
+    std::array<std::atomic<int>, 4> midiSwCtrl;
+    std::array<std::atomic<int>, 4> midiSwFunction;
 
     // ---- SONG mode (guarded by `lock`)
     static constexpr int numSongs = 20;
@@ -131,7 +170,14 @@ private:
     struct PendingOff { int64_t tick; int note; int channel; int port; };
 
     void onTick (Sequence& sq, int64_t t, int samplePos);
-    void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq);
+    void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq, bool toTrackOut = true, bool recordOff = true);
+    // MIDI IN: channel filter, MIDI filter, soft thru, program change -> sequence, sustain pedal
+    void handleExternal (const juce::MidiMessage& m, int samplePos, Sequence& sq);
+    void emitSync (const juce::MidiMessage& m, int samplePos);   // to the Sync Out port(s)
+    juce::MidiMessage mmc (int command) const;
+    double secondsAt (int64_t t) const;
+    void sendQuarterFrame (int samplePos);
+    void fullFrameTime (double seconds, int& h, int& m, int& s, int& f) const;
     void recordNoteOn (Sequence& sq, int note, int velocity, Variation v);
     // note on to the sampler, with its note variation sent just before it
     void noteOnOut (int channel, int note, int velocity, Variation v, int samplePos);
@@ -162,6 +208,18 @@ private:
     juce::MidiBuffer portBuf[2];        // MIDI OUT A / B
     std::vector<PendingOff> offs;       // preallocated, never grows past its capacity
     std::array<int64_t, 128> recStart;  // raw tick of each held, recording note (-1 = none)
+
+    // sync
+    int64_t samplesDone = 0;
+    bool clockStartPending = false;     // the first MIDI clock after START / CONTINUE is the current tick
+    int mtcInPieces[8] {};
+    int mtcInMask = 0;
+    int64_t lastMtcAt = -1;
+    double mtcOutAcc = 0.0;
+    int mtcOutPiece = 0;
+    int mtcOutTime[4] {};               // h, m, s, f of the current quarter frame cycle
+    bool sustainDown = false;
+    std::array<bool, 128> sustained {};
 
     // metronome
     juce::AudioBuffer<float> clickBuf;

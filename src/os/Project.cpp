@@ -83,6 +83,27 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
         nv->setAttribute ("ctrl", sq.nvCtrl.load()); nv->setAttribute ("after", sq.nvAfter.load());
     }
     set->setAttribute ("padToInternal", sq.padToInternal.load());
+    {
+        auto* ms = set->createNewChildElement ("MIDISYNC");
+        ms->setAttribute ("syncIn", sq.syncInMode.load()); ms->setAttribute ("syncInPort", sq.syncInPort.load());
+        ms->setAttribute ("syncOut", sq.syncOutMode.load()); ms->setAttribute ("syncOutPorts", sq.syncOutPorts.load());
+        ms->setAttribute ("shiftEarly", sq.shiftEarlyMs.load()); ms->setAttribute ("frameRate", sq.frameRate.load());
+        ms->setAttribute ("receiveMmc", sq.receiveMmc.load()); ms->setAttribute ("sendMmc", sq.sendMmc.load());
+        ms->setAttribute ("receiveCh", sq.receiveCh.load()); ms->setAttribute ("pgmToSeq", sq.progChangeToSeq.load());
+        ms->setAttribute ("sustain", sq.sustainToDuration.load()); ms->setAttribute ("filter", sq.midiFilter.load());
+        juce::String blocked;
+        for (int i = 0; i < (int) sq.filterPass.size(); ++i)
+            if (! sq.filterPass[(size_t) i].load())
+                blocked << i << ",";
+        ms->setAttribute ("blocked", blocked);
+        ms->setAttribute ("softThru", sq.softThru.load());
+        juce::StringArray names, sw;
+        for (auto& n : sq.deviceNames) names.add (n);
+        ms->setAttribute ("deviceNames", names.joinIntoString ("|"));
+        for (int i = 0; i < 4; ++i)
+            sw.add (juce::String (sq.midiSwCtrl[(size_t) i].load()) + ":" + juce::String (sq.midiSwFunction[(size_t) i].load()));
+        ms->setAttribute ("midiSw", sw.joinIntoString (","));
+    }
 
     auto* snds = root->createNewChildElement ("SOUNDS");
     for (int i = 0; i < sampler.getNumSounds(); ++i)
@@ -527,6 +548,36 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         sequencer.currentTrack = juce::jlimit (0, 63, set->getIntAttribute ("currentTrack", 0));
         sequencer.timingIndex = juce::jlimit (0, Sequencer::timingNames.size() - 1, set->getIntAttribute ("timing", 3));
         sequencer.masterTempo = getBool (*set, "masterTempo", false);
+        if (auto* ms = set->getChildByName ("MIDISYNC"))
+        {
+            auto& q = sequencer;
+            q.syncInMode = juce::jlimit (0, 2, ms->getIntAttribute ("syncIn", 0));
+            q.syncInPort = juce::jlimit (0, 1, ms->getIntAttribute ("syncInPort", 0));
+            q.syncOutMode = juce::jlimit (0, 2, ms->getIntAttribute ("syncOut", 0));
+            q.syncOutPorts = juce::jlimit (0, 2, ms->getIntAttribute ("syncOutPorts", 0));
+            q.shiftEarlyMs = juce::jlimit (0, 20, ms->getIntAttribute ("shiftEarly", 0));
+            q.frameRate = juce::jlimit (0, 3, ms->getIntAttribute ("frameRate", 1));
+            q.receiveMmc = getBool (*ms, "receiveMmc", false);
+            q.sendMmc = getBool (*ms, "sendMmc", false);
+            q.receiveCh = juce::jlimit (-1, 15, ms->getIntAttribute ("receiveCh", -1));
+            q.progChangeToSeq = getBool (*ms, "pgmToSeq", false);
+            q.sustainToDuration = getBool (*ms, "sustain", true);
+            q.midiFilter = getBool (*ms, "filter", false);
+            for (auto& f : q.filterPass) f = true;
+            for (const auto& b : juce::StringArray::fromTokens (ms->getStringAttribute ("blocked"), ",", {}))
+                if (juce::isPositiveAndBelow (b.getIntValue(), (int) q.filterPass.size()) && b.isNotEmpty())
+                    q.filterPass[(size_t) b.getIntValue()] = false;
+            q.softThru = juce::jlimit (0, 4, ms->getIntAttribute ("softThru", 1));
+            auto names = juce::StringArray::fromTokens (ms->getStringAttribute ("deviceNames"), "|", {});
+            for (int i = 0; i < 32; ++i)
+                q.deviceNames[(size_t) i] = i < names.size() ? names[i] : juce::String();
+            auto sw = juce::StringArray::fromTokens (ms->getStringAttribute ("midiSw"), ",", {});
+            for (int i = 0; i < juce::jmin (4, sw.size()); ++i)
+            {
+                q.midiSwCtrl[(size_t) i] = juce::jlimit (-1, 127, sw[i].upToFirstOccurrenceOf (":", false, false).getIntValue());
+                q.midiSwFunction[(size_t) i] = juce::jlimit (0, Sequencer::midiSwFunctionNames.size() - 1, sw[i].fromFirstOccurrenceOf (":", false, false).getIntValue());
+            }
+        }
         sequencer.masterTempoValue = juce::jlimit (30.0, 300.0, set->getDoubleAttribute ("masterTempoValue", 120.0));
         sequencer.count = getBool (*set, "count", false);
         sequencer.countIn = getBool (*set, "countIn", true);

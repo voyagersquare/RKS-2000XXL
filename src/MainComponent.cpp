@@ -180,7 +180,7 @@ MainComponent::MainComponent()
     if (saved == nullptr)
         for (const auto& d : juce::MidiInput::getAvailableDevices())
             deviceManager.setMidiInputDeviceEnabled (d.identifier, true);
-    deviceManager.addMidiInputDeviceCallback ({}, &midiCollector);
+    deviceManager.addMidiInputDeviceCallback ({}, &externalIn);
     for (int p = 0; p < 2; ++p)
         setMidiOutput (p, settings->getValue (p == 0 ? "midiOutA" : "midiOutB"));
 
@@ -197,11 +197,34 @@ MainComponent::~MainComponent()
 {
     saveSettings();
     deviceManager.removeAudioCallback (this);
-    deviceManager.removeMidiInputDeviceCallback ({}, &midiCollector);
+    deviceManager.removeMidiInputDeviceCallback ({}, &externalIn);
     deviceManager.closeAudioDevice();
     const juce::SpinLock::ScopedLockType sl (midiOutLock);
     for (auto& m : midiOuts)
         m.reset();
+}
+
+void MainComponent::ExternalMidiIn::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+{
+    // MIDIsw (MIDI/SYNC > MIDIsw): a controller works as a foot switch for a panel key
+    if (m.isController())
+        for (int i = 0; i < 4; ++i)
+            if (owner.sequencer.midiSwCtrl[(size_t) i].load() == m.getControllerNumber())
+            {
+                const bool down = m.getControllerValue() >= 64;
+                if (switchDown[(size_t) i].exchange (down) != down)
+                {
+                    const int function = owner.sequencer.midiSwFunction[(size_t) i].load();
+                    juce::Component::SafePointer<MainComponent> safe (&owner);
+                    juce::MessageManager::callAsync ([safe, function, down]
+                    {
+                        if (safe != nullptr)
+                            safe->machine.midiSwitch (function, down);
+                    });
+                }
+                return;
+            }
+    owner.externalCollector.addMessageToQueue (m);
 }
 
 void MainComponent::saveSettings()
@@ -225,7 +248,9 @@ void MainComponent::audioDeviceAboutToStart (juce::AudioIODevice* device)
     sequencer.prepare (sampleRate, block);
     recorder.prepare (sampleRate);
     midiCollector.reset (sampleRate);
+    externalCollector.reset (sampleRate);
     midiBlock.ensureSize (4096);
+    externalBlock.ensureSize (4096);
 }
 
 void MainComponent::audioDeviceStopped() {}
@@ -250,7 +275,9 @@ void MainComponent::audioDeviceIOCallbackWithContext (const float* const* in, in
     juce::AudioBuffer<float> stereo (out, juce::jmin (used, 2), n);
     midiBlock.clear();
     midiCollector.removeNextBlockOfMessages (midiBlock, n);
-    sequencer.process (midiBlock, n);   // live notes + recording + playback
+    externalBlock.clear();
+    externalCollector.removeNextBlockOfMessages (externalBlock, n);
+    sequencer.process (midiBlock, n, &externalBlock);   // live notes + MIDI IN + recording + playback
     sampler.process (buf, midiBlock);
     sequencer.addClick (stereo);
     recorder.addMonitor (out[0], numOut > 1 ? out[1] : out[0], n);

@@ -4,6 +4,7 @@
 #include "SequencerScreens.h"
 #include "StepEditScreen.h"
 #include "EditSequenceScreen.h"
+#include "MidiSyncScreens.h"
 
 namespace rks
 {
@@ -103,6 +104,10 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
     Field pgmName;
     pgmName.x = 80; pgmName.y = 40; pgmName.width = 16; pgmName.selectable = false;
     pgmName.text = [&M] {
+        // a track that plays a MIDI device shows the device's name (MIDI Output window)
+        const int out = M.track().midiOut;
+        if (out > 0 && M.sequencer.deviceNames[(size_t) out - 1].isNotEmpty())
+            return M.sequencer.deviceNames[(size_t) out - 1];
         const int p = M.sampler.drumProgram (M.track().drum).load();
         return M.sampler.getProgram (p).name;
     };
@@ -172,6 +177,10 @@ void MainScreen::onOpenWindow()
     else if (focus == 0)
         M.openWindow (std::make_unique<NameScreen> (M, M.seq().used ? M.seq().name : juce::String ("Sequence") + two (M.sequencer.currentSeq + 1), 16,
                                                     [&M] (const juce::String& n) { M.seq().name = n; M.seq().used = true; }));
+    else if (focus == 12)
+        M.openWindow (makeMidiInputWindow (M));
+    else if (focus == 13)
+        M.openWindow (makeMidiOutputWindow (M));
     else if (focus == 9)
         M.openWindow (std::make_unique<NameScreen> (M, M.track().used ? M.track().name : juce::String ("Track") + two (M.sequencer.currentTrack + 1), 16,
                                                     [&M] (const juce::String& n) { M.track().name = n; M.track().used = true; }));

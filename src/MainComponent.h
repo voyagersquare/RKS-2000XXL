@@ -89,6 +89,18 @@ private:
     juce::File projectFile;          // empty = not saved yet
     juce::int64 savedFingerprint = 0;
 
+    // MIDI IN ports: to the sequencer (notes, clock, time code, MMC); MIDIsw controllers to the panel
+    struct ExternalMidiIn : public juce::MidiInputCallback
+    {
+        explicit ExternalMidiIn (MainComponent& o) : owner (o) {}
+        void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override;
+        MainComponent& owner;
+        std::array<std::atomic<bool>, 4> switchDown {};
+    };
+    juce::MidiMessageCollector externalCollector;
+    juce::MidiBuffer externalBlock;
+    ExternalMidiIn externalIn { *this };
+
     juce::MidiBuffer midiBlock;
     double sampleRate = 44100.0;
     double outputLatencyMs = 0.0;

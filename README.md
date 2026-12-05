@@ -184,6 +184,19 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   - CONVRT [F4]: pjesma postaje jedna sekvenca (Track status: REFERENCED TO 1ST SQ, OFF TRACKS IGNORED,
     MERGED ON MIDI CH.).
   - Pjesme se spremaju u projekt i učitavaju iz `.ALL` datoteka (LOAD).
+- **MIDI/SYNC (SHIFT + 9), v0.8:**
+  - SYNC [F1]: *Sync In* (Mode: OFF / MIDI CLOCK / TIME CODE, Shift early ili Frame rate, Receive MMC) i
+    *Sync Out* (Out: A, B ili A/B; Mode: OFF / MIDI CLOCK / TIME CODE, Frame rate, Send MMC).
+    - MIDI CLOCK out: Start / Continue + Song Position / Clock / Stop; TIME CODE out: MTC (full frame + quarter frames).
+    - MIDI CLOCK in: vanjski Start / Continue / Stop i Song Position upravljaju sekvencerom, tempo daje clock.
+      PLAY (ili REC + PLAY) tada samo pripremi snimanje i čeka vanjski Start.
+    - TIME CODE in: sekvencer prati MTC (kreće, prati skokove, staje kad MTC prestane). MMC: PLAY, STOP, LOCATE.
+  - MIDIsw [F3]: 4 MIDI controllera kao nožni prekidači (PLAY STRT, PLAY, STOP, REC+PLAY, ODUB+PLAY,
+    REC/PUNCH, ODUB/PNCH, TAP, PAD BNK A–D, PAD 1–16, F1–F6).
+  - MAIN, OPEN WINDOW na `S:` = **MIDI Input**: Receive ch (ALL / 1–16), Prog change > Seq (program change
+    bira sekvencu), Sustain pedal to Duration, MIDI filter (Type + Pass?), MONITR (aktivnost kanala).
+  - MAIN, OPEN WINDOW na MIDI kanalu = **MIDI Output**: Soft thru (OFF, AS TRACK, OMNI-A/B/AB),
+    Device name (ime uređaja za 1A–16B, prikazuje se na MAIN ekranu), MONITR, PANIC (all notes off).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

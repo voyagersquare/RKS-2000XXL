@@ -1,9 +1,38 @@
 #include "Sequencer.h"
 
 #include <cmath>
+#include <map>
 
 namespace rks
 {
+
+const juce::StringArray Sequencer::syncModeNames { "OFF", "MIDI CLOCK", "TIME CODE" };
+const juce::StringArray Sequencer::frameRateNames { "24", "25", "30D", "30" };
+const juce::StringArray Sequencer::softThruNames { "OFF", "AS TRACK", "OMNI-A", "OMNI-B", "OMNI-AB" };
+
+const juce::StringArray Sequencer::filterTypeNames = []
+{
+    juce::StringArray t { "NOTES", "PITCH BEND", "PROG CHANGE", "CH PRESSURE", "POLY PRESS", "EXCLUSIVE" };
+    std::map<int, const char*> cc { { 0, "BANK SEL MSB" }, { 1, "MOD WHEEL" }, { 2, "BREATH CONT" }, { 4, "FOOT CONTROL" },
+        { 5, "PORTA TIME" }, { 6, "DATA ENTRY" }, { 7, "MAIN VOLUME" }, { 8, "BALANCE" }, { 10, "PAN" },
+        { 11, "EXPRESSION" }, { 12, "EFFECT 1" }, { 13, "EFFECT 2" }, { 16, "GEN.PUR. 1" }, { 17, "GEN.PUR. 2" },
+        { 18, "GEN.PUR. 3" }, { 19, "GEN.PUR. 4" }, { 32, "BANK SEL LSB" }, { 64, "SUSTAIN" }, { 65, "PORTAMENTO" },
+        { 66, "SOSTENUTO" }, { 67, "SOFT PEDAL" }, { 91, "REVERB DEPTH" }, { 93, "CHORUS DEPTH" },
+        { 120, "ALL SOUND OFF" }, { 121, "RESET CTRL" }, { 122, "LOCAL ON/OFF" }, { 123, "ALL NOTES OFF" },
+        { 124, "OMNI OFF" }, { 125, "OMNI ON" }, { 126, "MONO ON" }, { 127, "POLY ON" } };
+    for (int i = 0; i < 128; ++i)
+        t.add (juce::String (i).paddedLeft (' ', 3) + "-" + (cc.count (i) != 0 ? juce::String (cc[i]) : juce::String (i).paddedLeft (' ', 6)));
+    return t;
+}();
+
+const juce::StringArray Sequencer::midiSwFunctionNames = []
+{
+    juce::StringArray t { "PLAY STRT", "PLAY", "STOP", "REC+PLAY", "ODUB+PLAY", "REC/PUNCH", "ODUB/PNCH", "TAP",
+                          "PAD BNK A", "PAD BNK B", "PAD BNK C", "PAD BNK D" };
+    for (int i = 1; i <= 16; ++i) t.add (" PAD  " + juce::String (i).paddedLeft (' ', 2));
+    for (int i = 1; i <= 6; ++i) t.add ("   F" + juce::String (i));
+    return t;
+}();
 
 const juce::StringArray Sequencer::timingNames { "OFF", "1/8", "1/8(3)", "1/16", "1/16(3)", "1/32", "1/32(3)" };
 
@@ -192,6 +221,9 @@ Sequencer::Sequencer()
         sequences[(size_t) i] = blankSequence (i);
     for (int i = 0; i < numSongs; ++i)
         songs[(size_t) i] = blankSong (i);
+    for (auto& f : filterPass) f = true;
+    for (auto& c : midiSwCtrl) c = -1;
+    for (int i = 0; i < 4; ++i) midiSwFunction[(size_t) i] = i == 0 ? 0 : (i == 1 ? 2 : (i == 2 ? 3 : 7));
     for (auto& h : heldPadNote) h = -1;
     for (auto& v : heldPadVelocity) v = 100;
     recStart.fill (-1);
@@ -269,6 +301,7 @@ void Sequencer::emitToTrackOut (const Track& tr, const juce::MidiMessage& m, int
     auto out = m;
     out.setChannel ((tr.midiOut - 1) % 16 + 1);
     portBuf[tr.midiOut > 16 ? 1 : 0].addEvent (out, samplePos);
+    outActivity.fetch_or (uint64_t (1) << (tr.midiOut - 1));
 }
 
 void Sequencer::flushOffs (int samplePos)
@@ -337,7 +370,7 @@ void Sequencer::recordNoteOff (Sequence& sq, int note)
         }
 }
 
-void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq)
+void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq, bool toTrackOut, bool recordOff)
 {
     const auto& tr = sq.tracks[(size_t) currentTrack];
     const int od = liveDrumOverride.load();
@@ -360,7 +393,8 @@ void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence&
         liveVarSet = false;
         if (padToInternal.load())
             noteOnOut (ch, note, m.getVelocity(), v, samplePos);
-        emitToTrackOut (tr, m, samplePos);
+        if (toTrackOut)
+            emitToTrackOut (tr, m, samplePos);
         if (recording && ! eraseHeld.load())
             recordNoteOn (sq, note, m.getVelocity(), v);
     }
@@ -368,8 +402,10 @@ void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence&
     {
         if (padToInternal.load())
             outBuf.addEvent (juce::MidiMessage::noteOff (ch, m.getNoteNumber()), samplePos);
-        emitToTrackOut (tr, m, samplePos);
-        recordNoteOff (sq, m.getNoteNumber());
+        if (toTrackOut)
+            emitToTrackOut (tr, m, samplePos);
+        if (recordOff)
+            recordNoteOff (sq, m.getNoteNumber());
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff())
         for (int c = 1; c <= 4; ++c)
@@ -486,7 +522,139 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
     }
 }
 
-void Sequencer::process (juce::MidiBuffer& midi, int n)
+// ------------------------------------------------------------------ MIDI IN / sync
+void Sequencer::handleExternal (const juce::MidiMessage& m, int samplePos, Sequence& sq)
+{
+    const int ch = m.getChannel();
+    if (ch == 0)
+    {
+        if (m.isSysEx() && ! (midiFilter.load() && ! filterPass[5].load()))
+        {
+            const int thru = softThru.load();
+            if (thru >= 2)
+            {
+                if (thru != 3) portBuf[0].addEvent (m, samplePos);
+                if (thru != 2) portBuf[1].addEvent (m, samplePos);
+            }
+        }
+        return;   // other system messages are handled by the sync code
+    }
+    inActivity.fetch_or (1u << (ch - 1));
+    const int rc = receiveCh.load();
+    if (rc >= 0 && ch != rc + 1)
+        return;
+
+    int type = -1;
+    if (m.isNoteOnOrOff()) type = 0;
+    else if (m.isPitchWheel()) type = 1;
+    else if (m.isProgramChange()) type = 2;
+    else if (m.isChannelPressure()) type = 3;
+    else if (m.isAftertouch()) type = 4;
+    else if (m.isController()) type = 6 + m.getControllerNumber();
+    if (midiFilter.load() && type >= 0 && ! filterPass[(size_t) type].load())
+        return;
+
+    // soft thru: AS TRACK = to the current track's MIDI channel (notes go with the live notes below)
+    const int thru = softThru.load();
+    const auto& tr = sq.tracks[(size_t) currentTrack];
+    if (thru == 1 && ! m.isNoteOnOrOff())
+        emitToTrackOut (tr, m, samplePos);
+    else if (thru >= 2)
+    {
+        if (thru != 3) { portBuf[0].addEvent (m, samplePos); outActivity.fetch_or (uint64_t (1) << (ch - 1)); }
+        if (thru != 2) { portBuf[1].addEvent (m, samplePos); outActivity.fetch_or (uint64_t (1) << (ch + 15)); }
+    }
+
+    if (m.isProgramChange() && progChangeToSeq.load())
+    {
+        // program change n selects sequence n (queued as the next one while playing)
+        const int idx = juce::jlimit (0, 98, m.getProgramChangeNumber());
+        if (playing.load())
+            nextSeq = idx == currentSeq ? -1 : idx;
+        else if (! songMode)
+        {
+            currentSeq = idx;
+            pendingLocate.store (0);
+        }
+        return;
+    }
+    if (m.isSustainPedalOn() || m.isSustainPedalOff())
+    {
+        if (! sustainToDuration.load())
+            return;
+        sustainDown = m.isSustainPedalOn();
+        if (! sustainDown)
+            for (int n = 0; n < 128; ++n)
+                if (sustained[(size_t) n])
+                {
+                    sustained[(size_t) n] = false;
+                    recordNoteOff (sq, n);    // the held notes end when the pedal is released
+                }
+        return;
+    }
+    if (m.isNoteOn())
+        sustained[(size_t) m.getNoteNumber()] = false;
+    const bool deferOff = m.isNoteOff() && sustainDown && sustainToDuration.load();
+    if (deferOff)
+        sustained[(size_t) m.getNoteNumber()] = true;
+    handleLive (m, samplePos, sq, thru == 1, ! deferOff);
+}
+
+void Sequencer::emitSync (const juce::MidiMessage& m, int samplePos)
+{
+    const int ports = syncOutPorts.load();
+    if (ports != 1) portBuf[0].addEvent (m, samplePos);
+    if (ports != 0) portBuf[1].addEvent (m, samplePos);
+}
+
+juce::MidiMessage Sequencer::mmc (int command) const
+{
+    const juce::uint8 d[] { 0x7f, 0x7f, 0x06, (juce::uint8) command };
+    return juce::MidiMessage::createSysExMessage (d, 4);
+}
+
+double Sequencer::secondsAt (int64_t t) const
+{
+    return (double) t * 60.0 / (juce::jmax (1.0, tempo()) * ppq);
+}
+
+static double framesPerSecond (int rateIndex)
+{
+    static constexpr double fps[] { 24.0, 25.0, 29.97, 30.0 };
+    return fps[juce::jlimit (0, 3, rateIndex)];
+}
+
+void Sequencer::fullFrameTime (double seconds, int& h, int& m, int& s, int& f) const
+{
+    const double fps = framesPerSecond (frameRate.load());
+    const auto whole = (int64_t) std::floor (seconds);
+    h = (int) (whole / 3600) % 24;
+    m = (int) (whole / 60) % 60;
+    s = (int) (whole % 60);
+    f = juce::jlimit (0, (int) std::ceil (fps) - 1, (int) ((seconds - (double) whole) * fps));
+}
+
+void Sequencer::sendQuarterFrame (int samplePos)
+{
+    // MTC: 8 quarter frames carry h:m:s:f of the frame where the cycle started
+    const int p = mtcOutPiece;
+    int v = 0;
+    switch (p)
+    {
+        case 0: v = mtcOutTime[3] & 0xf; break;
+        case 1: v = mtcOutTime[3] >> 4; break;
+        case 2: v = mtcOutTime[2] & 0xf; break;
+        case 3: v = mtcOutTime[2] >> 4; break;
+        case 4: v = mtcOutTime[1] & 0xf; break;
+        case 5: v = mtcOutTime[1] >> 4; break;
+        case 6: v = mtcOutTime[0] & 0xf; break;
+        default: v = ((mtcOutTime[0] >> 4) & 1) | (juce::jlimit (0, 3, frameRate.load()) << 1); break;
+    }
+    emitSync (juce::MidiMessage::quarterFrame (p, v), samplePos);
+    mtcOutPiece = (p + 1) & 7;
+}
+
+void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* external)
 {
     clickBufLen = juce::jmin (n, clickBuf.getNumSamples());
     clickBuf.clear (0, 0, clickBufLen);
@@ -496,6 +664,11 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
 
     const juce::SpinLock::ScopedLockType sl (lock);
     Sequence* sp = &sequences[(size_t) currentSeq];
+    const bool clockOut = syncOutMode.load() == syncMidiClock;
+    const bool mtcOut = syncOutMode.load() == syncTimeCode;
+    const bool clockIn = syncInMode.load() == syncMidiClock;
+    const bool mtcIn = syncInMode.load() == syncTimeCode;
+
     auto switchToNext = [&] (int samplePos)
     {
         flushOffs (samplePos);
@@ -505,9 +678,30 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
         sp = &sequences[(size_t) currentSeq];
         ++pass;
     };
+    // stopped (STOP, end of sequence / song, external stop): the sync outputs say so
+    auto stopped = [&] (int samplePos)
+    {
+        playing.store (false);
+        flushOffs (samplePos);
+        if (clockOut) emitSync (juce::MidiMessage::midiStop(), samplePos);
+        if (sendMmc.load()) emitSync (mmc (0x01), samplePos);
+    };
+
+    if (panicRequested.exchange (false))
+    {
+        for (int p = 0; p < 2; ++p)
+            for (int c = 1; c <= 16; ++c)
+            {
+                portBuf[p].addEvent (juce::MidiMessage::allSoundOff (c), 0);
+                portBuf[p].addEvent (juce::MidiMessage::allNotesOff (c), 0);
+            }
+        for (int c = 1; c <= 4; ++c)
+            outBuf.addEvent (juce::MidiMessage::allNotesOff (c), 0);
+    }
 
     if (const auto loc = pendingLocate.exchange (-1); loc >= 0)
     {
+        sp = &sequences[(size_t) currentSeq];
         tick.store (juce::jlimit<int64_t> (0, sp->lengthTicks(), loc));
         tickFrac = 0.0;
         flushOffs (0);
@@ -523,18 +717,218 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
 
     if (stopRequested.exchange (false))
     {
+        const bool was = playing.load();
         playing.store (false);
         flushOffs (0);
         finishHeldRecordings (*sp);
         ++pass;
         if (tick.load() >= sp->lengthTicks())
             tick.store (0);
+        if (was)
+        {
+            if (clockOut) emitSync (juce::MidiMessage::midiStop(), 0);
+            if (sendMmc.load()) emitSync (mmc (0x01), 0);
+        }
+    }
+
+    // time code in: no quarter frames for a while = the master has stopped
+    if (mtcIn && playing.load() && lastMtcAt >= 0 && samplesDone - lastMtcAt > (int64_t) (rate * 0.25))
+    {
+        stopped (0);
+        lastMtcAt = -1;
     }
 
     const double ticksPerSample = tempo() / 60.0 * ppq / rate;
+    const double qfSamples = rate / (framesPerSecond (frameRate.load()) * 4.0);
     int64_t t = tick.load();
     auto liveIt = midi.cbegin();
     const auto liveEnd = midi.cend();
+    juce::MidiBuffer noExternal;
+    const auto& ext = external != nullptr ? *external : noExternal;
+    auto extIt = ext.cbegin();
+    const auto extEnd = ext.cend();
+
+    // one tick forward; false = the transport stopped
+    auto advance = [&] (int i) -> bool
+    {
+        ++t;
+        if (t >= sp->lengthTicks())
+        {
+            if (songMode && getRecMode() == RecMode::none)
+            {
+                flushOffs (i);
+                if (advanceSong())
+                {
+                    sp = &sequences[(size_t) currentSeq];
+                    ++pass;
+                    t = 0;
+                }
+                else
+                {
+                    stopped (i); // the song has ended
+                    t = 0;
+                    tick.store (t);
+                    return false;
+                }
+            }
+            else if (nextSeq >= 0 && getRecMode() == RecMode::none)
+            {
+                switchToNext (i); // NEXT SEQ: the next sequence starts where this one ends
+                t = 0;
+            }
+            else if (sp->loop)
+            {
+                t = 0;
+                ++pass;
+                if (getRecMode() == RecMode::rec)
+                    setRecMode (RecMode::overdub); // after the first pass REC becomes OVERDUB
+            }
+            else if (getRecMode() != RecMode::none)
+            {
+                ++sp->bars; // recording past the end adds bars
+            }
+            else
+            {
+                stopped (i);
+                t = 0;
+                tick.store (t);
+                return false;
+            }
+        }
+        tick.store (t);
+        onTick (*sp, t, i);
+        if (clockOut && t % (ppq / 24) == 0)
+            emitSync (juce::MidiMessage::midiClock(), i);
+        return true;
+    };
+
+    // an external START / CONTINUE / time code: play from `from`
+    auto externalStart = [&] (int64_t from)
+    {
+        flushOffs (0);
+        t = juce::jlimit<int64_t> (0, sp->lengthTicks(), from);
+        tick.store (t);
+        tickFrac = 0.0;
+        recMode.store (slaveRecMode.exchange (0));
+        if (getRecMode() != RecMode::none)
+            sp->used = true;
+        countInLeft.store (0);
+        startFresh.store (true);
+        playing.store (true);
+    };
+
+    auto locateTo = [&] (int64_t to)
+    {
+        flushOffs (0);
+        t = juce::jlimit<int64_t> (0, sp->lengthTicks(), to);
+        tick.store (t);
+        tickFrac = 0.0;
+    };
+
+    auto ticksFromTime = [&] (double seconds)
+    {
+        return (int64_t) std::llround (seconds * juce::jmax (1.0, tempo()) / 60.0 * ppq);
+    };
+
+    // clock, start / stop, song position, time code and MMC from MIDI IN; true = handled
+    auto handleSync = [&] (const juce::MidiMessage& m, int i) -> bool
+    {
+        if (m.isMidiClock())
+        {
+            if (clockIn && playing.load())
+            {
+                if (clockStartPending)
+                    clockStartPending = false;     // the first clock is the starting position
+                else
+                    for (int k = 0; k < ppq / 24; ++k)
+                        if (! advance (i))
+                            break;
+            }
+            return true;
+        }
+        if (m.isMidiStart() || m.isMidiContinue())
+        {
+            if (clockIn)
+            {
+                externalStart (m.isMidiStart() ? 0 : t);
+                clockStartPending = true;
+            }
+            return true;
+        }
+        if (m.isMidiStop())
+        {
+            if (clockIn && playing.load())
+                stopped (i);
+            return true;
+        }
+        if (m.isSongPositionPointer())
+        {
+            if (clockIn && ! playing.load())
+                locateTo ((int64_t) m.getSongPositionPointerMidiBeat() * (ppq / 4));
+            return true;
+        }
+        if (m.isQuarterFrame())
+        {
+            if (mtcIn)
+            {
+                const int piece = m.getQuarterFrameSequenceNumber();
+                mtcInPieces[piece] = m.getQuarterFrameValue();
+                mtcInMask |= 1 << piece;
+                lastMtcAt = samplesDone + i;
+                if (piece == 7 && mtcInMask == 0xff)
+                {
+                    mtcInMask = 0;
+                    const int f = mtcInPieces[0] | (mtcInPieces[1] << 4);
+                    const int s = mtcInPieces[2] | (mtcInPieces[3] << 4);
+                    const int mi = mtcInPieces[4] | (mtcInPieces[5] << 4);
+                    const int h = mtcInPieces[6] | ((mtcInPieces[7] & 1) << 4);
+                    const double fps = framesPerSecond ((mtcInPieces[7] >> 1) & 3);
+                    // the cycle took two frames to arrive
+                    const auto target = ticksFromTime (h * 3600.0 + mi * 60.0 + s + (f + 2) / fps);
+                    if (! playing.load())
+                        externalStart (target);
+                    else if (std::abs (target - t) > ppq / 4)
+                        locateTo (target);      // chase: follow the master when it jumps
+                }
+            }
+            return true;
+        }
+        if (m.isFullFrame())
+        {
+            if (mtcIn && ! playing.load())
+            {
+                int h = 0, mi = 0, s = 0, f = 0;
+                juce::MidiMessage::SmpteTimecodeType type {};
+                m.getFullFrameParameters (h, mi, s, f, type);
+                locateTo (ticksFromTime (h * 3600.0 + mi * 60.0 + s + f / framesPerSecond ((int) type)));
+            }
+            return true;
+        }
+        if (m.isSysEx() && m.getSysExDataSize() >= 4)
+        {
+            const auto* d = m.getSysExData();
+            if (d[0] == 0x7f && d[2] == 0x06)   // MMC
+            {
+                if (receiveMmc.load())
+                {
+                    switch (d[3])
+                    {
+                        case 0x01: if (playing.load()) stopped (i); break;
+                        case 0x02: case 0x03: if (! playing.load()) externalStart (t); break;
+                        case 0x05: if (! playing.load()) locateTo (0); break;
+                        case 0x44:
+                            if (m.getSysExDataSize() >= 10 && ! playing.load())
+                                locateTo (ticksFromTime ((d[6] & 0x1f) * 3600.0 + d[7] * 60.0 + d[8]
+                                                         + d[9] / framesPerSecond ((d[6] >> 5) & 3)));
+                            break;
+                        default: break;
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
+    };
 
     for (int i = 0; i < n; ++i)
     {
@@ -542,6 +936,13 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
         {
             handleLive ((*liveIt).getMessage(), i, *sp);
             ++liveIt;
+        }
+        while (extIt != extEnd && (*extIt).samplePosition <= i)
+        {
+            const auto m = (*extIt).getMessage();
+            if (! handleSync (m, i))
+                handleExternal (m, i, *sp);
+            ++extIt;
         }
 
         if (playing.load (std::memory_order_relaxed))
@@ -556,77 +957,85 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                     clickFreq = 1500.0f;
                 }
                 else
-                    onTick (*sp, t, i);
-            }
-
-            tickFrac += ticksPerSample;
-            while (tickFrac >= 1.0)
-            {
-                tickFrac -= 1.0;
-
-                if (int left = countInLeft.load(); left > 0)
                 {
-                    // one bar count-in: clicks only, the position does not move
-                    --left;
-                    countInLeft.store (left);
-                    const int beatTicks = ppq * 4 / juce::jmax (1, sp->tsigDen);
-                    const int done = sp->ticksPerBar() - left;
-                    if (left > 0 && done % beatTicks == 0)
+                    // the sync outputs start with the sequence
+                    if (clockOut)
                     {
-                        clickPos = 0;
-                        clickFreq = 1000.0f;
-                    }
-                    if (left == 0)
-                        onTick (*sp, t, i);
-                    continue;
-                }
-
-                ++t;
-                if (t >= sp->lengthTicks())
-                {
-                    if (songMode && getRecMode() == RecMode::none)
-                    {
-                        flushOffs (i);
-                        if (advanceSong())
-                        {
-                            sp = &sequences[(size_t) currentSeq];
-                            ++pass;
-                            t = 0;
-                        }
+                        if (t == 0)
+                            emitSync (juce::MidiMessage::midiStart(), i);
                         else
                         {
-                            playing.store (false); // the song has ended
-                            t = 0;
-                            tick.store (t);
-                            break;
+                            emitSync (juce::MidiMessage::songPositionPointer ((int) (t / (ppq / 4))), i);
+                            emitSync (juce::MidiMessage::midiContinue(), i);
                         }
                     }
-                    else if (nextSeq >= 0 && getRecMode() == RecMode::none)
+                    if (sendMmc.load())
                     {
-                        switchToNext (i); // NEXT SEQ: the next sequence starts where this one ends
-                        t = 0;
+                        if (t != 0)
+                        {
+                            int h = 0, mi = 0, s = 0, f = 0;
+                            fullFrameTime (secondsAt (t), h, mi, s, f);
+                            const juce::uint8 d[] { 0x7f, 0x7f, 0x06, 0x44, 0x06, 0x01,
+                                                    (juce::uint8) (h | (juce::jlimit (0, 3, frameRate.load()) << 5)),
+                                                    (juce::uint8) mi, (juce::uint8) s, (juce::uint8) f, 0 };
+                            emitSync (juce::MidiMessage::createSysExMessage (d, 11), i);
+                        }
+                        emitSync (mmc (t == 0 ? 0x02 : 0x03), i);
                     }
-                    else if (sp->loop)
+                    if (mtcOut)
                     {
-                        t = 0;
-                        ++pass;
-                        if (getRecMode() == RecMode::rec)
-                            setRecMode (RecMode::overdub); // after the first pass REC becomes OVERDUB
+                        int h = 0, mi = 0, s = 0, f = 0;
+                        fullFrameTime (secondsAt (t), h, mi, s, f);
+                        emitSync (juce::MidiMessage::fullFrame (h, mi, s, f, (juce::MidiMessage::SmpteTimecodeType) juce::jlimit (0, 3, frameRate.load())), i);
+                        mtcOutPiece = 0;
+                        mtcOutAcc = qfSamples;     // the first quarter frame now
                     }
-                    else if (getRecMode() != RecMode::none)
-                    {
-                        ++sp->bars; // recording past the end adds bars
-                    }
-                    else
-                    {
-                        playing.store (false);
-                        flushOffs (i);
-                        t = 0;
-                        break;
-                    }
+                    onTick (*sp, t, i);
+                    if (clockOut && t % (ppq / 24) == 0)
+                        emitSync (juce::MidiMessage::midiClock(), i);
                 }
-                tick.store (t);
-                onTick (*sp, t, i);
+            }
+
+            if (mtcOut && countInLeft.load() <= 0)
+            {
+                mtcOutAcc += 1.0;
+                if (mtcOutAcc >= qfSamples)
+                {
+                    mtcOutAcc -= qfSamples;
+                    if (mtcOutPiece == 0)
+                        fullFrameTime (secondsAt (t), mtcOutTime[0], mtcOutTime[1], mtcOutTime[2], mtcOutTime[3]);
+                    sendQuarterFrame (i);
+                }
+            }
+
+            // MIDI clock in: the clocks move the position, not the tempo
+            if (! clockIn)
+            {
+                tickFrac += ticksPerSample;
+                while (tickFrac >= 1.0)
+                {
+                    tickFrac -= 1.0;
+
+                    if (int left = countInLeft.load(); left > 0)
+                    {
+                        // one bar count-in: clicks only, the position does not move
+                        --left;
+                        countInLeft.store (left);
+                        const int beatTicks = ppq * 4 / juce::jmax (1, sp->tsigDen);
+                        const int done = sp->ticksPerBar() - left;
+                        if (left > 0 && done % beatTicks == 0)
+                        {
+                            clickPos = 0;
+                            clickFreq = 1000.0f;
+                        }
+                        if (left == 0)
+                            onTick (*sp, t, i);
+                        continue;
+                    }
+
+                    if (! advance (i))
+                        break;
+                }
             }
         }
 
@@ -641,7 +1050,11 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
 
     for (; liveIt != liveEnd; ++liveIt)
         handleLive ((*liveIt).getMessage(), juce::jmax (0, n - 1), *sp);
+    for (; extIt != extEnd; ++extIt)
+        if (! handleSync ((*extIt).getMessage(), juce::jmax (0, n - 1)))
+            handleExternal ((*extIt).getMessage(), juce::jmax (0, n - 1), *sp);
 
+    samplesDone += n;
     tick.store (t);
     midi.swapWith (outBuf);
 }

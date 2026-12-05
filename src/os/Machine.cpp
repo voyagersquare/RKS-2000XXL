@@ -2,6 +2,7 @@
 #include "MixerScreens.h"
 #include "DiskScreens.h"
 #include "SongScreens.h"
+#include "MidiSyncScreens.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
@@ -124,8 +125,38 @@ void Machine::openMode (int digit)
         showScreen (std::make_unique<SelectDrumScreen> (*this));
     else if (digit == 7)
         showScreen (std::make_unique<MixerSelectDrumScreen> (*this));
+    else if (digit == 9)
+        showScreen (std::make_unique<SyncScreen> (*this));
     else if (digit >= 1 && digit <= 9)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
+}
+
+void Machine::midiSwitch (int function, bool down)
+{
+    static const char* keys[] { "PLAY_START", "PLAY", "STOP", nullptr, nullptr, "REC", "OVERDUB", "TAP_TEMPO",
+                                "BANK_A", "BANK_B", "BANK_C", "BANK_D" };
+    if (function == 3 || function == 4)          // REC+PLAY, ODUB+PLAY
+    {
+        const juce::String first = function == 3 ? "REC" : "OVERDUB";
+        if (down) { buttonDown (first); buttonDown ("PLAY"); }
+        else      { buttonUp ("PLAY"); buttonUp (first); }
+    }
+    else if (juce::isPositiveAndBelow (function, 12))
+    {
+        if (down) buttonDown (keys[function]);
+        else      buttonUp (keys[function]);
+    }
+    else if (function >= 12 && function < 28)    // PAD 1..16
+    {
+        if (down) padDown (function - 12, 127);
+        else      padUp (function - 12);
+    }
+    else if (function >= 28 && function < 34)    // F1..F6
+    {
+        const auto id = "F" + juce::String (function - 27);
+        if (down) buttonDown (id);
+        else      buttonUp (id);
+    }
 }
 
 void Machine::setNoteVariation (float v01)
@@ -180,6 +211,18 @@ void Machine::takeUndoSnapshot()
 
 void Machine::startTransport (bool fromStart)
 {
+    // MIDI/SYNC "Sync In" on: the transport waits for the external start (REC / OVERDUB stay armed)
+    if (sequencer.isSlave() && ! sequencer.isPlaying())
+    {
+        sequencer.slaveRecMode = (int) (recArmed ? RecMode::rec : (overdubArmed ? RecMode::overdub : RecMode::none));
+        if (sequencer.slaveRecMode.load() != 0)
+            takeUndoSnapshot();
+        recArmed = overdubArmed = false;
+        sequencer.songMode = screen != nullptr && screen->playsSong();
+        if (sequencer.songMode && fromStart)
+            sequencer.selectSongStep (0);
+        return;
+    }
     // SONG mode: PLAY / PLAY START on the SONG screen play the song (no recording)
     if (! sequencer.isPlaying())
         sequencer.songMode = screen != nullptr && screen->playsSong();

@@ -104,6 +104,7 @@ public:
     std::array<juce::String, 6> keys { "", "", "", "CANCEL", "DO IT", "" };
     juce::StringArray lines;     // text under the fields
     int fieldRows = 0;
+    std::vector<int> separators; // dotted lines across the window at these heights
     std::function<void()> doIt, onF2, onF3, onCancel;
     // the field (index) whose value is a name: pads open the Name window for it
     // (-1 = none, -2 = every field)

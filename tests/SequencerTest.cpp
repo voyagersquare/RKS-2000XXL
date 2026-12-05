@@ -315,6 +315,105 @@ int main()
         CHECK (conv.tracks[0].events.size() == 2);
     }
 
+    // ---- MIDI/SYNC: clock out, clock in, MMC in, program change -> sequence, channel filter, sustain
+    {
+        Rig r;
+        r.s.syncOutMode = Sequencer::syncMidiClock;
+        r.s.syncOutPorts = 0;
+        r.play (true, RecMode::none);
+        int starts = 0, clocks = 0;
+        for (int b = 0; b < 100; ++b)       // 1 s = 192 ticks = 48 clocks
+        {
+            juce::MidiBuffer m;
+            r.s.process (m, block);
+            for (const auto meta : r.s.getMidiOut (0))
+            {
+                const auto& msg = meta.getMessage();
+                if (msg.isMidiStart()) ++starts;
+                if (msg.isMidiClock()) ++clocks;
+            }
+        }
+        CHECK (starts == 1);
+        CHECK (clocks >= 48 && clocks <= 49);
+        r.s.stop();
+        juce::MidiBuffer m;
+        r.s.process (m, block);
+        bool sawStop = false;
+        for (const auto meta : r.s.getMidiOut (0)) sawStop |= meta.getMessage().isMidiStop();
+        CHECK (sawStop);
+    }
+    {
+        Rig r;
+        r.s.syncInMode = Sequencer::syncMidiClock;
+        auto ext = [&] (const juce::MidiMessage& msg)
+        {
+            juce::MidiBuffer m, e;
+            e.addEvent (msg, 0);
+            r.s.process (m, block, &e);
+        };
+        ext (juce::MidiMessage::midiStart());
+        CHECK (r.s.isPlaying());
+        r.run (50);                                  // no clocks: the position does not move
+        CHECK (r.s.getTick() == 0);
+        for (int k = 0; k < 25; ++k) ext (juce::MidiMessage::midiClock());   // first = tick 0, then 24 x 4
+        CHECK (r.s.getTick() == 96);
+        ext (juce::MidiMessage::midiStop());
+        CHECK (! r.s.isPlaying());
+        ext (juce::MidiMessage::songPositionPointer (8)); // 8 sixteenths = 2 beats
+        CHECK (r.s.getTick() == 192);
+
+        // MMC play / stop
+        r.s.syncInMode = Sequencer::syncOff;
+        r.s.receiveMmc = true;
+        const juce::uint8 play[] { 0x7f, 0x7f, 0x06, 0x02 }, stop[] { 0x7f, 0x7f, 0x06, 0x01 };
+        ext (juce::MidiMessage::createSysExMessage (play, 4));
+        CHECK (r.s.isPlaying());
+        ext (juce::MidiMessage::createSysExMessage (stop, 4));
+        CHECK (! r.s.isPlaying());
+
+        // program change 5 -> sequence 6
+        r.s.progChangeToSeq = true;
+        ext (juce::MidiMessage::programChange (1, 5));
+        CHECK (r.s.currentSeq == 5);
+        r.s.currentSeq = 0;
+
+        // receive channel 2: notes on channel 1 are ignored
+        r.s.receiveCh = 1;
+        r.played.clear();
+        juce::MidiBuffer m, e;
+        e.addEvent (juce::MidiMessage::noteOn (1, 40, (juce::uint8) 100), 0);
+        r.s.process (m, block, &e);
+        bool heard = false;
+        for (const auto meta : m) heard |= meta.getMessage().isNoteOn();
+        CHECK (! heard);
+        m.clear(); e.clear();
+        e.addEvent (juce::MidiMessage::noteOn (2, 40, (juce::uint8) 100), 0);
+        r.s.process (m, block, &e);
+        for (const auto meta : m) heard |= meta.getMessage().isNoteOn();
+        CHECK (heard);
+        r.s.receiveCh = -1;
+
+        // sustain pedal to duration: the note lasts until the pedal is released
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            r.s.seq().tracks[0].events.clear();
+        }
+        r.s.progChangeToSeq = false;
+        r.play (true, RecMode::overdub);
+        auto send = [&] (const juce::MidiMessage& msg) { juce::MidiBuffer mm, ee; ee.addEvent (msg, 0); r.s.process (mm, block, &ee); };
+        send (juce::MidiMessage::controllerEvent (1, 64, 127));
+        send (juce::MidiMessage::noteOn (1, 41, (juce::uint8) 100));
+        r.run (10);
+        send (juce::MidiMessage::noteOff (1, 41));
+        r.run (40);
+        send (juce::MidiMessage::controllerEvent (1, 64, 0));
+        auto ev = r.events();
+        CHECK (ev.size() == 1);
+        if (ev.size() == 1)
+            CHECK (ev[0].duration > 80);  // ~52 blocks = ~100 ticks, not ~20
+        r.stop();
+    }
+
     std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }

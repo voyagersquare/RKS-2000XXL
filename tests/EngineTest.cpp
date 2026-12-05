@@ -5,6 +5,7 @@
 #include "engine/Recorder.h"
 #include "os/Project.h"
 #include "engine/SoundEdit.h"
+#include "engine/MpcFiles.h"
 
 #include <iostream>
 
@@ -339,6 +340,172 @@ void testMixer()
     CHECK (out.getMagnitude (0, 512) == 0.0f);
 }
 
+// the MPC2000XL file formats: what is written is read back the same
+void testMpcFiles()
+{
+    // SND
+    auto snd = sine (2000, 2, 44100.0);
+    snd.name = juce::String::fromUTF8 ("Čupavi bas");
+    snd.start = 10; snd.end = 1900; snd.loopTo = 500; snd.loop = true; snd.tune = -35; snd.level = 150; snd.beats = 8;
+    const auto sndData = mpcfile::writeSnd (snd);
+    CHECK (sndData.getSize() == 42 + 2000 * 4);
+    if (auto back = mpcfile::readSnd (sndData))
+    {
+        CHECK (back->name == "Cupavi bas");
+        CHECK (back->start == 10 && back->end == 1900 && back->loopTo == 500 && back->loop);
+        CHECK (back->tune == -35 && back->level == 150 && back->beats == 8 && back->isStereo());
+        CHECK (std::abs (back->data.getSample (1, 777) - snd.data.getSample (1, 777)) < 1.0e-4f);
+    }
+    else
+        CHECK (false);
+    CHECK (mpcfile::fileName ("Kick: 1", ".snd") == "Kick_ 1.SND");
+
+    // PGM
+    Sampler s;
+    s.addSound (sine (100, 1, 44100.0));
+    s.addSound (sine (100, 1, 44100.0));
+    s.editSound (0, [] (Sample& x) { x.name = "KICK"; });
+    s.editSound (1, [] (Sample& x) { x.name = "SNARE"; });
+    auto& pg = s.getProgram (0);
+    pg.name = "Moj kit";
+    pg.programChange = 7;
+    pg.forNote (36)->sampleIndex = 1;
+    pg.forNote (37)->sampleIndex = 0;
+    pg.forNote (37)->tune = -77;
+    pg.forNote (37)->soundMode = (int) SoundMode::velSw;
+    pg.forNote (37)->optNote1 = 36;
+    pg.forNote (37)->optOver1 = 99;
+    pg.forNote (37)->veloPitch = -20;
+    pg.forNote (37)->pan = -30;
+    pg.forNote (37)->fxPath = 3;
+    pg.forNote (37)->indivOut = 5;
+    pg.forNote (40)->muteNote2 = 42;
+    pg.padNote[3] = 77;
+    auto nameOf = [&s] (int i) { return s.getSound (i)->name; };
+    const auto pgm = mpcfile::writePgm (pg, nameOf, {});
+    CHECK (pgm.getSize() == 2290 + 2 * 17);
+    const auto names = mpcfile::pgmSoundNames (pgm);
+    CHECK (names.size() == 2 && names[0] == "SNARE" && names[1] == "KICK");   // in the order of use
+    Program back;
+    CHECK (mpcfile::readPgm (pgm, back, { 11, 10 }));
+    CHECK (back.name == "Moj kit" && back.programChange == 7);
+    CHECK (back.forNote (36)->sampleIndex == 11 && back.forNote (37)->sampleIndex == 10 && back.forNote (38)->sampleIndex == -1);
+    CHECK (back.forNote (37)->tune == -77 && back.forNote (37)->soundMode == (int) SoundMode::velSw);
+    CHECK (back.forNote (37)->optNote1 == 36 && back.forNote (37)->optOver1 == 99 && back.forNote (37)->optNote2 == noteOff_);
+    CHECK (back.forNote (37)->veloPitch == -20 && back.forNote (37)->pan == -30);
+    CHECK (back.forNote (37)->fxPath == 3 && back.forNote (37)->indivOut == 5);
+    CHECK (back.forNote (40)->muteNote2 == 42 && back.forNote (40)->muteNote1 == noteOff_);
+    CHECK (back.padNote[3] == 77 && back.padNote[0] == 37);
+
+    // APS
+    s.addProgram ("Drugi");
+    s.getProgram (1).forNote (50)->sampleIndex = 1;
+    s.drumProgram (2) = 1;
+    s.drumMix[3][4].level = 12;
+    s.drumSettings[1].receiveVolume = false;
+    s.stereoMixSourceDrum = true;
+    s.fxDrum = 3;
+    s.masterPadNote[9] = 60;
+    mpcfile::ApsSettings st;
+    st.padToInternal = false;
+    const auto aps = mpcfile::writeAps (s, "ALL_PGMS", st);
+    CHECK (mpcfile::apsSoundNames (aps).joinIntoString (",") == "KICK,SNARE");
+    Sampler s2;
+    mpcfile::ApsSettings st2;
+    CHECK (mpcfile::readAps (aps, s2, { 0, 1 }, st2));
+    CHECK (! st2.padToInternal);
+    CHECK (s2.getNumPrograms() == 3 && s2.getProgram (2).name == "Drugi");
+    CHECK (s2.getProgram (1).forNote (50)->sampleIndex == 1);
+    CHECK (s2.getProgram (0).forNote (37)->tune == -77);
+    CHECK (s2.drumProgram (2) == 1);
+    CHECK (s2.drumMix[3][4].level == 12);
+    CHECK (! s2.drumSettings[1].receiveVolume);
+    CHECK (s2.stereoMixSourceDrum && s2.fxDrum == 3 && s2.masterPadNote[9] == 60);
+
+    // MID
+    Sequence q;
+    q.used = true;
+    q.name = "Groove";
+    q.tempo = 93.5;
+    q.bars = 3;
+    q.tsigNum = 3; q.tsigDen = 4;
+    q.loop = false;
+    q.tracks[4].used = true;
+    q.tracks[4].name = "Bubnjevi";
+    q.tracks[4].drum = 2;
+    q.tracks[4].insert ({ 0, 37, 100, 24, -1, 0, 0 });
+    q.tracks[4].insert ({ 96, 38, 80, 12, -1, 60, (int) VarType::tuning });
+    q.tracks[4].insert ({ 192, 40, 70, 30, -1, -20, (int) VarType::filter });
+    q.tracks[9].used = true;
+    q.tracks[9].midiOut = 3;
+    q.tracks[9].insert ({ 48, 60, 127, 48, -1, 33, (int) VarType::decay });
+    Sequence r;
+    CHECK (mpcfile::readMid (mpcfile::writeMid (q), r));
+    CHECK (r.name == "Groove" && std::abs (r.tempo - 93.5) < 0.01 && ! r.loop);
+    CHECK (r.tsigNum == 3 && r.tsigDen == 4 && r.bars == 3);
+    CHECK (r.tracks[4].used && r.tracks[4].name == "Bubnjevi" && r.tracks[4].drum == 2);
+    CHECK (r.tracks[4].events.size() == 3);
+    if (r.tracks[4].events.size() == 3)
+    {
+        const auto& e = r.tracks[4].events;
+        CHECK (e[0].tick == 0 && e[0].note == 37 && e[0].velocity == 100 && e[0].duration == 24 && e[0].tune == 0);
+        CHECK (e[1].tick == 96 && e[1].tune == 60 && e[1].varType == (int) VarType::tuning);
+        CHECK (e[2].tune == -20 && e[2].varType == (int) VarType::filter && e[2].duration == 30);
+    }
+    CHECK (r.tracks[9].midiOut == 3 && r.tracks[9].events.size() == 1);
+    if (! r.tracks[9].events.empty())
+        CHECK (r.tracks[9].events[0].tune == 33 && r.tracks[9].events[0].varType == (int) VarType::decay);
+}
+
+// files written by a real MPC2000XL, when RKS_REAL_FILES names their folder (they are not in
+// this repository): prints what was read and compares the files written back
+void testRealFiles (const juce::String& dir)
+{
+    auto load = [] (const juce::String& p) { juce::MemoryBlock m; juce::File (p).loadFileAsData (m); return m; };
+    
+    auto pgm = load ((dir + "Pgm/NEWPGM-A.PGM"));
+    std::cout << "pgm sounds: " << mpcfile::pgmSoundNames (pgm).joinIntoString (",") << "\n";
+    Program p; std::vector<int> map { 10, 11 };
+    std::cout << "readPgm " << mpcfile::readPgm (pgm, p, map) << " name=" << p.name << " pc=" << p.programChange
+              << " n35 snd=" << p.notes[0].sampleIndex << " n36 snd=" << p.notes[1].sampleIndex << " pad0=" << p.padNote[0]
+              << " lvl=" << p.notes[0].level << " pan=" << p.notes[0].pan << "\n";
+    // write it back: same bytes?
+    auto back = mpcfile::writePgm (p, [] (int i) { return i == 10 ? juce::String ("M") : juce::String ("ML"); },
+                                   { noteOff_, 0, -120, 120 });
+    std::cout << "pgm size " << pgm.getSize() << " written " << back.getSize() << "\n";
+    int diffs = 0;
+    for (size_t i = 0; i < juce::jmin (pgm.getSize(), back.getSize()); ++i)
+        if (pgm[i] != back[i]) { if (diffs < 10) std::cout << " diff at " << i << ": " << (int)(uint8_t)pgm[i] << " vs " << (int)(uint8_t)back[i] << "\n"; ++diffs; }
+    std::cout << "pgm diffs " << diffs << "\n";
+    for (auto f : { "Snd/mono_loop_off.SND", "Snd/stereo_loop_off.SND" })
+    {
+        auto d = load ((dir + f));
+        auto s = mpcfile::readSnd (d);
+        std::cout << f << " ok=" << s.has_value();
+        if (s) { std::cout << " " << s->name << " frames=" << s->numFrames() << " st=" << s->isStereo() << " rate=" << s->sampleRate
+                           << " end=" << s->end << " lvl=" << s->level;
+                 auto w = mpcfile::writeSnd (*s); int dd = 0; for (size_t i = 0; i < d.getSize(); ++i) if (d[i] != w[i]) ++dd;
+                 std::cout << " rewrite diffs=" << dd << " size " << d.getSize() << "/" << w.getSize(); }
+        std::cout << "\n";
+    }
+    auto aps = load ((dir + "Aps/ALL_PGMS.APS"));
+    Sampler s; mpcfile::ApsSettings st;
+    for (auto n : { "M", "ML" }) { Sample a; a.name = n; a.data.setSize (1, 10); a.end = 10; s.addSound (std::move (a)); }
+    std::cout << "aps names " << mpcfile::apsSoundNames (aps).joinIntoString (",") << " read " << mpcfile::readAps (aps, s, { 0, 1 }, st)
+              << " pgms " << s.getNumPrograms() << " name " << s.getProgram (0).name << "\n";
+    auto aw = mpcfile::writeAps (s, "ALL_PGMS", st);
+    int ad = 0; for (size_t i = 0; i < juce::jmin (aps.getSize(), aw.getSize()); ++i) if (aps[i] != aw[i]) { if (ad < 10) std::cout << " aps diff at " << i << ": " << (int)(uint8_t)aps[i] << " vs " << (int)(uint8_t)aw[i] << "\n"; ++ad; }
+    std::cout << "aps size " << aps.getSize() << "/" << aw.getSize() << " diffs " << ad << "\n";
+    auto mid = load ((dir + "Mid/mpc2000xl_seq_variations.MID"));
+    Sequence sq; std::cout << "mid " << mpcfile::readMid (mid, sq) << " name=" << sq.name << " tempo=" << sq.tempo << " bars=" << sq.bars
+                           << " t0 events=" << sq.tracks[0].events.size() << " drum=" << sq.tracks[0].drum << " out=" << sq.tracks[0].midiOut << "\n";
+    for (auto& e : sq.tracks[0].events) std::cout << "  " << e.tick << " n" << e.note << " v" << e.velocity << " d" << e.duration << " var " << e.varType << "/" << e.tune << "\n";
+    auto all = load ((dir + "All/ALL.ALL"));
+    std::array<Sequence, 99> seqs;
+    std::cout << "all " << mpcfile::readAll (all, seqs) << " s1=" << seqs[0].name << " used=" << seqs[0].used << " tempo=" << seqs[0].tempo
+              << " s2=" << seqs[1].name << " " << seqs[1].used << " t0=" << seqs[0].tracks[0].name << " drum " << seqs[0].tracks[0].drum << "\n";
+}
+
 void testSoundEdit()
 {
     namespace se = soundedit;
@@ -483,6 +650,9 @@ int main()
     testPrograms();
     testSoundEdit();
     testMixer();
+    testMpcFiles();
+    if (auto* real = std::getenv ("RKS_REAL_FILES"))
+        testRealFiles (juce::String (real));
     testRecorder();
     if (failures == 0)
         std::cout << "All engine tests passed\n";

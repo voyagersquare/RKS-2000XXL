@@ -1,5 +1,6 @@
 #include "Machine.h"
 #include "MixerScreens.h"
+#include "DiskScreens.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
@@ -110,7 +111,9 @@ void Machine::openMode (int digit)
 {
     static const char* names[] = { "", "SONG", "MISC.", "LOAD", "SAMPLE", "TRIM",
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
-    if (digit == 4)
+    if (digit == 3)
+        showScreen (std::make_unique<LoadScreen> (*this));
+    else if (digit == 4)
         showScreen (std::make_unique<SampleScreen> (*this));
     else if (digit == 5)
         TrimScreenBase::showPage (*this, TrimScreenBase::state.page);
@@ -232,7 +235,7 @@ void Machine::handleButtonDown (const juce::String& id)
     else if (id == "ENTER")
     {
         if (shiftHeld)
-            showScreen (std::make_unique<PlaceholderScreen> (*this, "SAVE"));
+            showScreen (std::make_unique<SaveScreen> (*this));
         else if (screen)
             screen->onEnter();
     }

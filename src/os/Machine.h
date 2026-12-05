@@ -44,6 +44,7 @@ public:
     void textInput (juce::juce_wchar c);
     void textBackspace();
     std::function<void()> onStateChanged;
+    std::function<void()> chooseDiskFolder;      // LOAD / SAVE: DISK [F1] picks the disk folder
 
     Sampler& sampler;
     Sequencer& sequencer;

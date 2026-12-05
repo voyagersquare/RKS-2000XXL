@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "os/DiskScreens.h"
 #include "engine/DefaultKit.h"
 #include "os/Project.h"
 
@@ -9,7 +10,7 @@ namespace
 {
 enum MenuIds
 {
-    idNew = 1, idOpen, idSave, idSaveAs, idImport, idExport, idSampling, idAudio, idMidi, idQuit,
+    idNew = 1, idOpen, idSave, idSaveAs, idImport, idExport, idSampling, idAudio, idMidi, idQuit, idDisk,
     idKeys = 50, idAbout,
     idRecentBase = 100
 };
@@ -156,6 +157,9 @@ MainComponent::MainComponent()
     panel.onLoadSampleToPad = [this] (const juce::File& f, int pad) { loadSampleToPad (f, machine.padBank * 16 + pad); };
     panel.onShortcut = [this] (const juce::KeyPress& k) { return handleShortcut (k); };
     machine.onStateChanged = [this] { panel.repaint(); };
+    machine.chooseDiskFolder = [this] { chooseDiskFolder(); };
+    if (const auto d = settings->getValue ("diskFolder"); d.isNotEmpty() && juce::File (d).isDirectory())
+        disk::setRoot (juce::File (d));
 
     // ---- audio: stereo out + inputs 1-4 for sampling (ASIO, WASAPI, DirectSound)
     auto saved = settings->getXmlValue ("audioState");
@@ -205,6 +209,7 @@ void MainComponent::saveSettings()
     if (auto xml = deviceManager.createStateXml())
         settings->setValue ("audioState", xml.get());
     settings->setValue ("midiOutA", midiOutIds[0]);
+    settings->setValue ("diskFolder", disk::root().getFullPathName());
     settings->setValue ("midiOutB", midiOutIds[1]);
     settings->setValue ("recentProjects", recentProjects.toString());
     settings->saveIfNeeded();
@@ -329,6 +334,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         m.addSeparator();
         m.addItem (item ("Audio postavke (ASIO / WASAPI)...", idAudio, "Ctrl+,"));
         m.addItem (item ("MIDI postavke...", idMidi, "Ctrl+M"));
+        m.addItem (item ("MPC disk (mapa za LOAD / SAVE)...", idDisk, ""));
         m.addSeparator();
         m.addItem (item ("Izlaz", idQuit, "Alt+F4"));
     }
@@ -358,6 +364,7 @@ void MainComponent::menuItemSelected (int id, int)
         case idSampling: showSampling(); break;
         case idAudio:    showAudioSettings(); break;
         case idMidi:     showMidiSettings(); break;
+        case idDisk:     chooseDiskFolder(); break;
         case idQuit:     quitRequested(); break;
         case idKeys:     showKeyboardHelp(); break;
         case idAbout:    showAbout(); break;
@@ -620,6 +627,21 @@ void MainComponent::exportSounds()
 }
 
 // ------------------------------------------------------------------ dialogs
+void MainComponent::chooseDiskFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> ("MPC disk: mapa za LOAD / SAVE", disk::root());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto dir = fc.getResult();
+                              if (! dir.isDirectory())
+                                  return;
+                              disk::setRoot (dir);
+                              saveSettings();
+                              machine.requestRedraw();
+                          });
+}
+
 void MainComponent::showAudioSettings()
 {
     // inputs 1/2 = ANALOG, 3/4 = DIGITAL in the SAMPLE screen; outputs 1/2 = STEREO, 3..10 = ASSIGNABLE MIX OUT 1..8

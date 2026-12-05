@@ -64,6 +64,7 @@ kliknite *More info* → *Run anyway*.
 | Izvezi sve zvukove (WAV)… | Ctrl+E | sve zvukove iz memorije kao WAV datoteke u odabranu mapu |
 | Sampling – snimanje s PC-a | Ctrl+R | otvara SAMPLE ekran (isto što SHIFT + 4) |
 | Audio postavke (ASIO / WASAPI)… | Ctrl+, | zvučna kartica, ulazi, izlazi, frekvencija, buffer; ASIO kontrolna ploča |
+| MPC disk (mapa za LOAD / SAVE)… | | mapa koja služi kao disk MPC-a (.SND .PGM .APS .MID .ALL) |
 | MIDI postavke… | Ctrl+M | MIDI ulazi i MIDI OUT A / B |
 | Izlaz | Alt+F4 | pita za spremanje promjena |
 
@@ -160,6 +161,19 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   - Modulacija: PHASE SHIFT, FLANGE, CHORUS, ROTARY SPKR (brzina preko MIDI controllera), FMOD/AUTOPAN,
     PITCH SHIFT, PITCH+FB. Jeka: MONO L, MONO L+R, X-OVER, STEREO. Reverb: hale, sobe, GATED 1/2, REVERSE.
   - Individualni izlazi rade s audio karticom s više izlaza (Audio postavke: izlazi 3–10 = MIX OUT 1–8).
+
+- **LOAD (SHIFT + 3) i SAVE (SHIFT + ENTER), v0.6:** datoteke u formatima MPC2000XL-a, pa se zvukovi,
+  programi i sekvence mogu prenositi s pravog uređaja (disketa, ZIP, CF kartica) i natrag.
+  - „Disk“ je mapa na PC-u (po defaultu `Dokumenti\RKS-2000XXL\DISK`); mijenja se tipkom DISK [F1] na
+    LOAD ekranu ili u izborniku Datoteka → *MPC disk (mapa za LOAD / SAVE)…*.
+  - LOAD: View bira vrstu datoteka, File datoteku (kotačić); OPEN WINDOW ulazi u mapu, PLAY [F4] sluša zvuk,
+    DO IT [F6] otvara prozor za učitavanje:
+    `.SND` (zvuk, dodjela na notu), `.PGM` (program + njegovi .SND iz iste mape, u novi ili postojeći program),
+    `.APS` (svi programi, pad assign, postavke DRUM 1–4 i mixera), `.MID` (sekvenca s varijacijama nota i
+    postavkama trackova), `.ALL` (sve sekvence), `.WAV`.
+  - SAVE: SEQ (`.MID`), ALL PROGRAMS (`.APS` + svi `.SND`), PROGRAM (`.PGM` + njegovi `.SND`), SOUND (`.SND`
+    ili `.WAV`). Ime se uređuje kao na originalu (16 znakova); postojeća datoteka traži REPLACE.
+  - Za sada: `.ALL` se samo učitava; postavke efekata ne pišu se u .PGM/.APS (čuvaju se u projektu `.rksp`).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

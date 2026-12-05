@@ -37,6 +37,7 @@ public:
     void importSound();
     void exportSounds();
     void showAudioSettings();
+    void chooseDiskFolder();
     void showMidiSettings();
     void showSampling();
     void showKeyboardHelp();

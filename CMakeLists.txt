@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(RKS2000XXL VERSION 0.5.0 LANGUAGES C CXX)
+project(RKS2000XXL VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,7 +56,9 @@ target_sources(RKS2000XXL PRIVATE
     src/engine/LoopbackCapture.cpp
     src/engine/SoundEdit.cpp
     src/engine/Effects.cpp
-    src/os/MixerScreens.cpp)
+    src/engine/MpcFiles.cpp
+    src/os/MixerScreens.cpp
+    src/os/DiskScreens.cpp)
 
 target_include_directories(RKS2000XXL PRIVATE src)
 
@@ -108,7 +110,7 @@ juce_add_console_app(RKSEngineTests PRODUCT_NAME "RKSEngineTests")
 target_sources(RKSEngineTests PRIVATE tests/EngineTest.cpp
     src/engine/Sampler.cpp src/engine/Voice.cpp src/engine/Sequencer.cpp
     src/engine/Recorder.cpp src/engine/LoopbackCapture.cpp
-    src/engine/SoundEdit.cpp src/engine/Effects.cpp src/os/Project.cpp)
+    src/engine/SoundEdit.cpp src/engine/Effects.cpp src/engine/MpcFiles.cpp src/os/Project.cpp)
 target_include_directories(RKSEngineTests PRIVATE src)
 target_compile_definitions(RKSEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(RKSEngineTests PRIVATE juce::juce_audio_formats PUBLIC juce::juce_recommended_config_flags)

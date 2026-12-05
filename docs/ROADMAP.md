@@ -35,8 +35,8 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [ ] Efekti po uzoru na EB16: 2× multi-FX (distortion, EQ, modulation, delay) + 2× reverb
 
 ## 0.5 — datoteke
-- [ ] LOAD / SAVE (SHIFT+3, SHIFT+ENTER): .SND, .PGM, .SEQ, .ALL, .APS (kompatibilni formati)
-- [ ] Uvoz/izvoz WAV, MIDI datoteka (.MID)
+- [x] LOAD / SAVE (SHIFT+3, SHIFT+ENTER): .SND, .PGM, .APS, .MID, .WAV; .ALL učitavanje
+- [ ] SAVE .ALL (sve sekvence i pjesme)
 - [ ] SONG mode (SHIFT+1): 20 pjesama × 250 koraka
 - [ ] MIDI/SYNC (SHIFT+9): MIDI clock, MTC, MMC; MIDI izlaz po tracku
 

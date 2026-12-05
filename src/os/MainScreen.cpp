@@ -127,7 +127,20 @@ void MainScreen::draw (LcdScreen& lcd)
 {
     FieldScreen::draw (lcd);
     drawFrame (lcd); // after the text, so the blank parts of the glyph cells do not erase the lines
-    drawSoftKeys (lcd, { "STEP", "EDIT", "TrMUTE", "SOLO", "Tr -", "Tr +" });
+    auto& q = machine.sequencer;
+    const bool muted = ! machine.track().on, solo = q.soloTrack >= 0;
+    if (q.nextSeq >= 0)
+    {
+        // a queued sequence replaces STEP / EDIT
+        drawSoftKeys (lcd, { "", "", "TrMUTE", "SOLO", "Tr -", "Tr +" });
+        lcd.fillRect (0, 50, 82, 10, false);
+        lcd.text (1, 50, "Next Sq:" + juce::String (q.nextSeq + 1).paddedLeft (' ', 2));
+    }
+    else
+        drawSoftKeys (lcd, { "STEP", "EDIT", "TrMUTE", "SOLO", "Tr -", "Tr +" });
+    // active TrMUTE / SOLO keys are shown framed instead of filled
+    if (muted) { lcd.fillRect (83, 50, 40, 10, false); lcd.rect (83, 50, 40, 10); lcd.text (85, 50, "TrMUTE"); }
+    if (solo)  { lcd.fillRect (124, 50, 40, 10, false); lcd.rect (124, 50, 40, 10); lcd.text (132, 50, "SOLO"); }
 }
 
 void MainScreen::onFunction (int f)
@@ -138,8 +151,10 @@ void MainScreen::onFunction (int f)
         case 6: machine.sequencer.currentTrack = juce::jmin (63, machine.sequencer.currentTrack + 1); break;
         case 1: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "STEP EDIT")); return;
         case 2: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "EDIT SEQUENCE")); return;
-        case 3: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "TRACK MUTE")); return;
-        case 4: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "TRACK SOLO")); return;
+        case 3: machine.track().on = ! machine.track().on; break;   // mute / unmute the current track
+        case 4:                                                      // solo the current track
+            machine.sequencer.soloTrack = machine.sequencer.soloTrack == machine.sequencer.currentTrack ? -1 : machine.sequencer.currentTrack;
+            break;
         default: break;
     }
     machine.requestRedraw();

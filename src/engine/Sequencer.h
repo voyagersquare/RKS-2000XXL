@@ -42,6 +42,12 @@ public:
     double masterTempoValue = 120.0;
     bool count = false;      // metronome (Count: ON/OFF)
     bool countIn = true;     // one bar count-in before recording from stop
+    int soloTrack = -1;      // SOLO: only this track plays (-1 = off)
+    int nextSeq = -1;        // NEXT SEQ: plays after the current one ends (-1 = none)
+    std::atomic<bool> suddenRequested { false }; // NEXT SEQ "SUDDEN": switch now
+
+    // a blank sequence with the default names (Sequence01, Track-01 ...)
+    static Sequence blankSequence (int index);
 
     static const juce::StringArray timingNames;
     static int timingTicks (int timingIndex); // grid in ticks (1 for OFF)

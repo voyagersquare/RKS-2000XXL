@@ -46,6 +46,7 @@ target_sources(RKS2000XXL PRIVATE
     src/ui/PhysicalKeys.cpp
     src/os/NameScreen.cpp
     src/os/SampleScreen.cpp
+    src/os/SequencerScreens.cpp
     src/os/Project.cpp
     src/engine/Recorder.cpp
     src/engine/LoopbackCapture.cpp)

@@ -13,15 +13,19 @@ int Sequencer::timingTicks (int index)
     return ticks[juce::jlimit (0, 6, index)];
 }
 
+Sequence Sequencer::blankSequence (int index)
+{
+    Sequence sq;
+    sq.name = "Sequence" + juce::String (index + 1).paddedLeft ('0', 2);
+    for (int k = 0; k < (int) sq.tracks.size(); ++k)
+        sq.tracks[(size_t) k].name = "Track-" + juce::String (k + 1).paddedLeft ('0', 2);
+    return sq;
+}
+
 Sequencer::Sequencer()
 {
     for (int i = 0; i < (int) sequences.size(); ++i)
-    {
-        auto& sq = sequences[(size_t) i];
-        sq.name = "Sequence" + juce::String (i + 1).paddedLeft ('0', 2);
-        for (int k = 0; k < (int) sq.tracks.size(); ++k)
-            sq.tracks[(size_t) k].name = "Track-" + juce::String (k + 1).paddedLeft ('0', 2);
-    }
+        sequences[(size_t) i] = blankSequence (i);
     for (auto& h : heldPadNote) h = -1;
     for (auto& v : heldPadVelocity) v = 100;
     recStart.fill (-1);
@@ -229,7 +233,7 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
     for (int ti = 0; ti < (int) sq.tracks.size(); ++ti)
     {
         auto& tr = sq.tracks[(size_t) ti];
-        if (! tr.used || ! tr.on || tr.events.empty())
+        if (! tr.used || ! tr.on || tr.events.empty() || (soloTrack >= 0 && ti != soloTrack))
             continue;
         auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
                                     [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
@@ -281,22 +285,39 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
     portBuf[1].clear();
 
     const juce::SpinLock::ScopedLockType sl (lock);
-    auto& sq = sequences[(size_t) currentSeq];
+    Sequence* sp = &sequences[(size_t) currentSeq];
+    auto switchToNext = [&] (int samplePos)
+    {
+        flushOffs (samplePos);
+        finishHeldRecordings (*sp);
+        currentSeq = nextSeq;
+        nextSeq = -1;
+        sp = &sequences[(size_t) currentSeq];
+        ++pass;
+    };
 
     if (const auto loc = pendingLocate.exchange (-1); loc >= 0)
     {
-        tick.store (juce::jlimit<int64_t> (0, sq.lengthTicks(), loc));
+        tick.store (juce::jlimit<int64_t> (0, sp->lengthTicks(), loc));
         tickFrac = 0.0;
         flushOffs (0);
+    }
+
+    if (suddenRequested.exchange (false) && nextSeq >= 0 && playing.load())
+    {
+        switchToNext (0);
+        tick.store (0);
+        tickFrac = 0.0;
+        startFresh.store (true); // the first tick of the new sequence plays at once
     }
 
     if (stopRequested.exchange (false))
     {
         playing.store (false);
         flushOffs (0);
-        finishHeldRecordings (sq);
+        finishHeldRecordings (*sp);
         ++pass;
-        if (tick.load() >= sq.lengthTicks())
+        if (tick.load() >= sp->lengthTicks())
             tick.store (0);
     }
 
@@ -309,7 +330,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
     {
         while (liveIt != liveEnd && (*liveIt).samplePosition <= i)
         {
-            handleLive ((*liveIt).getMessage(), i, sq);
+            handleLive ((*liveIt).getMessage(), i, *sp);
             ++liveIt;
         }
 
@@ -325,7 +346,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                     clickFreq = 1500.0f;
                 }
                 else
-                    onTick (sq, t, i);
+                    onTick (*sp, t, i);
             }
 
             tickFrac += ticksPerSample;
@@ -338,22 +359,27 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                     // one bar count-in: clicks only, the position does not move
                     --left;
                     countInLeft.store (left);
-                    const int beatTicks = ppq * 4 / juce::jmax (1, sq.tsigDen);
-                    const int done = sq.ticksPerBar() - left;
+                    const int beatTicks = ppq * 4 / juce::jmax (1, sp->tsigDen);
+                    const int done = sp->ticksPerBar() - left;
                     if (left > 0 && done % beatTicks == 0)
                     {
                         clickPos = 0;
                         clickFreq = 1000.0f;
                     }
                     if (left == 0)
-                        onTick (sq, t, i);
+                        onTick (*sp, t, i);
                     continue;
                 }
 
                 ++t;
-                if (t >= sq.lengthTicks())
+                if (t >= sp->lengthTicks())
                 {
-                    if (sq.loop)
+                    if (nextSeq >= 0 && getRecMode() == RecMode::none)
+                    {
+                        switchToNext (i); // NEXT SEQ: the next sequence starts where this one ends
+                        t = 0;
+                    }
+                    else if (sp->loop)
                     {
                         t = 0;
                         ++pass;
@@ -362,7 +388,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                     }
                     else if (getRecMode() != RecMode::none)
                     {
-                        ++sq.bars; // recording past the end adds bars
+                        ++sp->bars; // recording past the end adds bars
                     }
                     else
                     {
@@ -373,7 +399,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                     }
                 }
                 tick.store (t);
-                onTick (sq, t, i);
+                onTick (*sp, t, i);
             }
         }
 
@@ -387,7 +413,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
     }
 
     for (; liveIt != liveEnd; ++liveIt)
-        handleLive ((*liveIt).getMessage(), juce::jmax (0, n - 1), sq);
+        handleLive ((*liveIt).getMessage(), juce::jmax (0, n - 1), *sp);
 
     tick.store (t);
     midi.swapWith (outBuf);

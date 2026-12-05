@@ -1,6 +1,7 @@
 #include "Machine.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
+#include "SequencerScreens.h"
 
 namespace rks
 {
@@ -27,9 +28,15 @@ void Machine::setTempo (double bpm)
 
 void Machine::selectSequence (int index)
 {
+    index = juce::jlimit (0, 98, index);
     if (sequencer.isPlaying())
-        return; // TODO: NEXT SEQ handles sequence changes while playing
-    sequencer.currentSeq = juce::jlimit (0, 98, index);
+    {
+        // while playing, choosing a sequence queues it as the next one (NEXT SEQ)
+        sequencer.nextSeq = index == sequencer.currentSeq ? -1 : index;
+        return;
+    }
+    sequencer.nextSeq = -1;
+    sequencer.currentSeq = index;
     sequencer.locate (0);
 }
 
@@ -176,6 +183,18 @@ void Machine::handleButtonDown (const juce::String& id)
             screen->onEnter();
     }
     else if (id == "MAIN_SCREEN") showMainScreen();
+    else if (id == "TRACK_MUTE")
+    {
+        if (dynamic_cast<TrackMuteScreen*> (screen.get()) != nullptr) showMainScreen();
+        else showScreen (std::make_unique<TrackMuteScreen> (*this));
+    }
+    else if (id == "NEXT_SEQ")
+    {
+        if (dynamic_cast<NextSeqScreen*> (screen.get()) != nullptr || dynamic_cast<NextSeqPadScreen*> (screen.get()) != nullptr)
+            showMainScreen();
+        else
+            showScreen (std::make_unique<NextSeqScreen> (*this));
+    }
     else if (id == "OPEN_WINDOW") { if (screen) screen->onOpenWindow(); }
     else if (id.length() == 2 && id[0] == 'F') { if (screen) screen->onFunction (id.getLastCharacters (1).getIntValue()); }
     else if (id == "CURSOR_LEFT")  { if (screen) screen->onCursor (-1, 0); }
@@ -407,6 +426,10 @@ bool Machine::led (const juce::String& id)
     const bool blink = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
     if (id.startsWith ("BANK_")) return padBank == id.getLastCharacters (1)[0] - 'A';
     if (id == "FULL_LEVEL") return fullLevel;
+    if (id == "TRACK_MUTE") return dynamic_cast<TrackMuteScreen*> (screen.get()) != nullptr;
+    if (id == "NEXT_SEQ") return dynamic_cast<NextSeqScreen*> (screen.get()) != nullptr
+                                 || dynamic_cast<NextSeqPadScreen*> (screen.get()) != nullptr
+                                 || (sequencer.nextSeq >= 0 && blink);
     if (id == "16_LEVELS") return sixteenLevels;
     if (id == "PLAY") return sequencer.isPlaying();
     if (id == "REC") return mode == RecMode::rec || (recArmed && blink) || (sequencer.isCountingIn() && mode == RecMode::rec && blink);

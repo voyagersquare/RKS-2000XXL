@@ -97,7 +97,8 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
             const auto& tr = s.tracks[(size_t) t];
             const Track blank;
             if (! tr.used && tr.events.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
-                && tr.veloRatio == blank.veloRatio && tr.programChange == blank.programChange && tr.name.isEmpty())
+                && tr.veloRatio == blank.veloRatio && tr.programChange == blank.programChange
+                && tr.name == "Track-" + juce::String (t + 1).paddedLeft ('0', 2))
                 continue;
             auto* te = se->createNewChildElement ("TRACK");
             te->setAttribute ("index", t);
@@ -190,8 +191,10 @@ void clear (Sampler& sampler, Sequencer& sequencer)
     }
     sampler.clearAll();
     const Lock sl (sequencer.lock);
-    for (auto& s : sequencer.sequences)
-        s = Sequence();
+    for (int i = 0; i < (int) sequencer.sequences.size(); ++i)
+        sequencer.sequences[(size_t) i] = Sequencer::blankSequence (i);
+    sequencer.soloTrack = -1;
+    sequencer.nextSeq = -1;
     sequencer.currentSeq = 0;
     sequencer.currentTrack = 0;
     sequencer.locate (0);
@@ -239,6 +242,8 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         }
 
     auto seqs = std::make_unique<std::array<Sequence, 99>>();
+    for (int i = 0; i < 99; ++i)
+        (*seqs)[(size_t) i] = Sequencer::blankSequence (i);
     if (auto* sqs = xml->getChildByName ("SEQUENCES"))
         for (auto* se : sqs->getChildWithTagNameIterator ("SEQUENCE"))
         {
@@ -247,7 +252,7 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                 continue;
             auto& s = (*seqs)[(size_t) i];
             s.used = true;
-            s.name = se->getStringAttribute ("name");
+            s.name = se->getStringAttribute ("name", s.name);
             s.tempo = juce::jlimit (30.0, 300.0, se->getDoubleAttribute ("tempo", 120.0));
             s.bars = juce::jlimit (1, 999, se->getIntAttribute ("bars", 2));
             s.loop = getBool (*se, "loop", true);
@@ -259,7 +264,7 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                 if (! juce::isPositiveAndBelow (t, 64))
                     continue;
                 auto& tr = s.tracks[(size_t) t];
-                tr.name = te->getStringAttribute ("name");
+                tr.name = te->getStringAttribute ("name", tr.name);
                 tr.used = getBool (*te, "used", false);
                 tr.on = getBool (*te, "on", true);
                 tr.drum = juce::jlimit (0, 3, te->getIntAttribute ("drum", 0));

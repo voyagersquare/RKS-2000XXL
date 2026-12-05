@@ -159,6 +159,51 @@ int main()
         CHECK (! r.s.isPlaying());
     }
 
+    // ---- 8. NEXT SEQ: sequence 2 starts where sequence 1 ends
+    {
+        Rig r;
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            auto& a = r.s.sequences[0];
+            a.used = true; a.tracks[0].used = true; a.tracks[0].insert ({ 0, 36, 100, 24, 0 });
+            auto& b = r.s.sequences[1];
+            b = r.s.sequences[0];
+            b.tracks[0].events.clear();
+            b.tracks[0].insert ({ 0, 40, 100, 24, 0 });
+            r.s.nextSeq = 1;
+        }
+        r.play (true, RecMode::none);
+        r.run (150);
+        CHECK (r.s.currentSeq == 0);
+        r.run (60); // past the end of the bar
+        CHECK (r.s.currentSeq == 1);
+        CHECK (r.s.nextSeq == -1);
+        bool heard40 = false;
+        for (auto& p : r.played) heard40 = heard40 || p.second == 40;
+        CHECK (heard40);
+        r.stop();
+    }
+
+    // ---- 9. SOLO: only the solo track plays
+    {
+        Rig r;
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            auto& a = r.s.seq();
+            a.used = true;
+            a.tracks[0].used = true; a.tracks[0].insert ({ 0, 36, 100, 24, 0 });
+            a.tracks[1].used = true; a.tracks[1].insert ({ 0, 38, 100, 24, 0 });
+            r.s.soloTrack = 1;
+        }
+        r.play (true, RecMode::none);
+        r.run (20);
+        bool heard36 = false, heard38 = false;
+        for (auto& p : r.played) { heard36 = heard36 || p.second == 36; heard38 = heard38 || p.second == 38; }
+        CHECK (! heard36);
+        CHECK (heard38);
+        r.stop();
+    }
+
     std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }

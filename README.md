@@ -145,6 +145,19 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   - Prozor Sound (OPEN WINDOW na Snd:): ime, podaci, DELETE, COPY, CONVRT (STEREO TO MONO, MONO TO STEREO, RE-SAMPLE).
   - SHIFT + klizač NOTE VARIATION postavlja odabrano polje St/End/To.
 - **16 LEVELS:** prozor Assign 16 levels, u kojem se bira VELOCITY ili NOTE VAR (TUNING od Original key pada, DECAY, ATTACK, FILTER).
+- **MIXER (SHIFT + 7, v0.5):** odabir DRUM 1–4, zatim stranice na F tipkama:
+  - STEREO: 16 kanala banke kao trake (Level) i Pan. INDIV: individualni izlaz (1–8 mono ili par 1/2 … 7/8) i razina.
+    FXsend: put prema efektu (M1, M2, R1, R2) i razina slanja.
+  - Kanal se bira kursorom ili padom; SHIFT + padovi biraju više kanala, ALL CH [F6] mijenja svih 16.
+    OPEN WINDOW = Channel Settings (sve postavke note).
+  - SETUP: Stereo mix source i Indiv/fx source (PROGRAM / DRUM), Copy pgm mix to drum, Record mix changes,
+    FX drum i Master level.
+  - FXedit: efekti programa: MULTI FX1/2 (DIST, 4-band FILT, MOD, ECHO, REV) i REVERB 1/2.
+    Modul se uključuje s F6, a OPEN WINDOW otvara njegove parametre (SOLO, BYPASS, COPY, MIXER).
+    Effect Mixer ima Direct sig, Patch (MOD/ECHO>REV, REV>MOD/ECHO, MOD/ECHO+REV), razine/pan/širinu i izlaz.
+  - Modulacija: PHASE SHIFT, FLANGE, CHORUS, ROTARY SPKR (brzina preko MIDI controllera), FMOD/AUTOPAN,
+    PITCH SHIFT, PITCH+FB. Jeka: MONO L, MONO L+R, X-OVER, STEREO. Reverb: hale, sobe, GATED 1/2, REVERSE.
+  - Individualni izlazi rade s audio karticom s više izlaza (Audio postavke: izlazi 3–10 = MIX OUT 1–8).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

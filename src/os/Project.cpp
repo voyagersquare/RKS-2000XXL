@@ -22,7 +22,31 @@ const std::pair<const char*, std::atomic<int> NoteParams::*> noteFields[] = {
     { "over2", &NoteParams::optOver2 },     { "veloAttack", &NoteParams::veloAttack },
     { "veloStart", &NoteParams::veloStart },{ "veloPitch", &NoteParams::veloPitch },
     { "mute1", &NoteParams::muteNote1 },    { "mute2", &NoteParams::muteNote2 },
+    { "indiv", &NoteParams::indivOut },     { "indivLevel", &NoteParams::indivLevel },
+    { "follow", &NoteParams::followStereo },{ "fxPath", &NoteParams::fxPath },
+    { "fxLevel", &NoteParams::fxLevel },
 };
+
+const char* const fxSetTags[numFxSets] = { "MULTIFX1", "MULTIFX2", "REVERB1", "REVERB2" };
+
+void writeFx (juce::XmlElement& parent, const std::array<FxSettings, numFxSets>& fx)
+{
+    for (int i = 0; i < numFxSets; ++i)
+    {
+        auto* e = parent.createNewChildElement (fxSetTags[i]);
+        for (int p = 0; p < fxNumParams; ++p)
+            e->setAttribute (fxParamInfo (p).id, fx[(size_t) i].get (p));
+    }
+}
+
+void readFx (const juce::XmlElement& parent, std::array<FxSettings, numFxSets>& fx)
+{
+    for (int i = 0; i < numFxSets; ++i)
+        if (auto* e = parent.getChildByName (fxSetTags[i]))
+            for (int p = 0; p < fxNumParams; ++p)
+                if (e->hasAttribute (fxParamInfo (p).id))
+                    fx[(size_t) i].set (p, e->getIntAttribute (fxParamInfo (p).id));
+}
 
 juce::String soundPath (int i) { return "sounds/" + juce::String (i + 1).paddedLeft ('0', 3) + ".wav"; }
 
@@ -97,6 +121,28 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
             pads.add (juce::String (n.load()));
         pgms->setAttribute ("masterPads", pads.joinIntoString (","));
     }
+    {
+        auto* mx = root->createNewChildElement ("MIXER");
+        mx->setAttribute ("stereoSourceDrum", sampler.stereoMixSourceDrum.load());
+        mx->setAttribute ("indivSourceDrum", sampler.indivFxSourceDrum.load());
+        mx->setAttribute ("copyPgmMix", sampler.copyPgmMixToDrum.load());
+        mx->setAttribute ("recordMix", sampler.recordMixChanges.load());
+        mx->setAttribute ("masterLevel", sampler.masterLevelDb.load());
+        mx->setAttribute ("fxDrum", sampler.fxDrum.load());
+        for (int d = 0; d < Sampler::numDrums; ++d)
+        {
+            auto* de = mx->createNewChildElement ("DRUM");
+            for (const auto f : NoteParams::mixFields())
+            {
+                juce::StringArray vals;
+                for (const auto& np : sampler.drumMix[(size_t) d])
+                    vals.add (juce::String ((np.*f).load()));
+                for (const auto& [name, field] : noteFields)
+                    if (field == f)
+                        de->setAttribute (name, vals.joinIntoString (","));
+            }
+        }
+    }
     for (int p = 0; p < sampler.getNumPrograms(); ++p)
     {
         auto& pg = sampler.getProgram (p);
@@ -116,6 +162,7 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
             for (const auto& [name, field] : noteFields)
                 ne->setAttribute (name, (np.*field).load());
         }
+        writeFx (*pe->createNewChildElement ("EFFECTS"), pg.fx);
     }
 
     auto* sqs = root->createNewChildElement ("SEQUENCES");
@@ -374,6 +421,8 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                     for (const auto& [name, field] : noteFields)
                         if (ne->hasAttribute (name))
                             (np->*field) = ne->getIntAttribute (name);
+            if (auto* fe = pe->getChildByName ("EFFECTS"))
+                readFx (*fe, pg.fx);
             ++p;
         }
         sampler.setNumPrograms (juce::jmax (1, p));
@@ -389,6 +438,32 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         auto master = juce::StringArray::fromTokens (pgms->getStringAttribute ("masterPads"), ",", {});
         for (int i = 0; i < juce::jmin (numPads, master.size()); ++i)
             sampler.masterPadNote[(size_t) i] = juce::jlimit (firstDrumNote, firstDrumNote + numDrumNotes - 1, master[i].getIntValue());
+    }
+    if (auto* mx = xml->getChildByName ("MIXER"))
+    {
+        sampler.stereoMixSourceDrum = getBool (*mx, "stereoSourceDrum", false);
+        sampler.indivFxSourceDrum = getBool (*mx, "indivSourceDrum", false);
+        sampler.copyPgmMixToDrum = getBool (*mx, "copyPgmMix", true);
+        sampler.recordMixChanges = getBool (*mx, "recordMix", false);
+        sampler.masterLevelDb = juce::jlimit (Sampler::masterLevelOff, 6, mx->getIntAttribute ("masterLevel", 0));
+        sampler.fxDrum = juce::jlimit (0, Sampler::numDrums - 1, mx->getIntAttribute ("fxDrum", 0));
+        // the loaded drum mixers stay as saved (no copy from the programs)
+        for (int dr = 0; dr < Sampler::numDrums; ++dr)
+            sampler.markDrumMixCurrent (dr);
+        int d = 0;
+        for (auto* de : mx->getChildWithTagNameIterator ("DRUM"))
+        {
+            if (d >= Sampler::numDrums)
+                break;
+            for (const auto& [name, field] : noteFields)
+                if (de->hasAttribute (name))
+                {
+                    auto vals = juce::StringArray::fromTokens (de->getStringAttribute (name), ",", {});
+                    for (int i = 0; i < juce::jmin (numDrumNotes, vals.size()); ++i)
+                        (sampler.drumMix[(size_t) d][(size_t) i].*field) = vals[i].getIntValue();
+                }
+            ++d;
+        }
     }
 
     const Lock sl (sequencer.lock);

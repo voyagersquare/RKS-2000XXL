@@ -1,4 +1,5 @@
 #include "Machine.h"
+#include "MixerScreens.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
@@ -115,6 +116,8 @@ void Machine::openMode (int digit)
         TrimScreenBase::showPage (*this, TrimScreenBase::state.page);
     else if (digit == 6)
         showScreen (std::make_unique<SelectDrumScreen> (*this));
+    else if (digit == 7)
+        showScreen (std::make_unique<MixerSelectDrumScreen> (*this));
     else if (digit >= 1 && digit <= 9)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
 }

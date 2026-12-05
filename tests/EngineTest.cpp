@@ -60,6 +60,14 @@ void testProject()
     sampler.drumSettings[1].midiVolume = 64;
     sampler.addProgram ("Drugi");
     sampler.drumProgram (2) = 1;
+    pgm.forNote (37)->fxPath = 2;
+    pgm.forNote (37)->indivOut = 10;
+    pgm.fx[1].set (fxEchoFbL, 77);
+    pgm.fx[3].set (fxRevType, (int) RevType::gated2);
+    sampler.drumMix[2][5].level = 33;
+    sampler.fxDrum = 2;
+    sampler.masterLevelDb = -6;
+    sampler.stereoMixSourceDrum = true;
 
     {
         const juce::SpinLock::ScopedLockType sl (seq.lock);
@@ -138,6 +146,13 @@ void testProject()
     CHECK (s2.getProgram (0).forNote (40)->veloPitch == -30);
     CHECK (s2.getProgram (0).programChange == 9);
     CHECK (! s2.drumSettings[1].receiveVolume && s2.drumSettings[1].midiVolume == 64);
+    CHECK (s2.getProgram (0).forNote (37)->fxPath == 2);
+    CHECK (s2.getProgram (0).forNote (37)->indivOut == 10);
+    CHECK (s2.getProgram (0).fx[1].get (fxEchoFbL) == 77);
+    CHECK (s2.getProgram (0).fx[3].get (fxRevType) == (int) RevType::gated2);
+    CHECK (s2.getProgram (0).fx[0].get (fxRevOn) == 1);
+    CHECK (s2.drumMix[2][5].level == 33);
+    CHECK (s2.fxDrum == 2 && s2.masterLevelDb == -6 && s2.stereoMixSourceDrum);
 
     // a file that is not a project leaves the machine untouched
     juce::TemporaryFile bad (".rksp");
@@ -208,6 +223,120 @@ void testPrograms()
     s.process (out, midi);
     CHECK (out.getMagnitude (0, 512) > 0.01f);
     CHECK (s.lastVelocity == 100);
+}
+
+float energy (const juce::AudioBuffer<float>& b, int ch)
+{
+    return ch < b.getNumChannels() ? b.getRMSLevel (ch, 0, b.getNumSamples()) : 0.0f;
+}
+
+void testMixer()
+{
+    Sampler s;
+    s.prepare (44100.0, 512);
+    s.addSound (sine (6000, 1, 44100.0));
+    auto& np = *s.getProgram (0).forNote (37);
+    np.sampleIndex = 0;
+    np.decay = 0;
+    juce::AudioBuffer<float> out (Sampler::maxOutputs, 512);
+    auto play = [&] (bool hit)
+    {
+        juce::MidiBuffer midi;
+        if (hit)
+            midi.addEvent (juce::MidiMessage::noteOn (1, 37, (juce::uint8) 127), 0);
+        s.process (out, midi);
+    };
+
+    // pan L50: the right channel is silent
+    np.pan = -50;
+    play (true);
+    CHECK (energy (out, 0) > 0.05f);
+    CHECK (energy (out, 1) < 1.0e-4f);
+    np.pan = 0;
+    for (int i = 0; i < 40; ++i) play (false);
+
+    // individual output 3 = device channel 4, pair 5/6 = channels 6 and 7
+    np.indivOut = 3;
+    play (true);
+    CHECK (energy (out, 4) > 0.05f);
+    CHECK (energy (out, 5) < 1.0e-6f);
+    np.indivOut = 11;
+    for (int i = 0; i < 40; ++i) play (false);
+    play (true);
+    CHECK (energy (out, 6) > 0.05f && energy (out, 7) > 0.05f);
+    np.indivOut = 0;
+
+    // stereo level 0: silent stereo
+    np.level = 0;
+    for (int i = 0; i < 40; ++i) play (false);
+    play (true);
+    CHECK (energy (out, 0) < 1.0e-6f);
+    np.level = 100;
+
+    // reverb 1 send: a tail after the sound has ended; none without the send
+    for (int i = 0; i < 40; ++i) play (false);
+    play (true);
+    for (int i = 0; i < 30; ++i) play (false);
+    CHECK (energy (out, 0) < 1.0e-6f);
+    np.fxPath = 3;
+    play (true);
+    for (int i = 0; i < 30; ++i) play (false);
+    CHECK (energy (out, 0) > 1.0e-5f);
+
+    // Direct sig OFF: only the reverb (which starts after its pre-delay)
+    for (int i = 0; i < 400; ++i) play (false);
+    s.getProgram (0).fx[2].set (fxDirect, 0);
+    play (true);
+    CHECK (energy (out, 0) < 1.0e-4f);
+    s.getProgram (0).fx[2].set (fxDirect, 1);
+    np.fxPath = 0;
+
+    // every multi-effect module and type stays finite
+    auto& m1 = s.getProgram (0).fx[0];
+    for (int p : { fxDistOn, fxFiltOn, fxModOn, fxEchoOn, fxRevOn })
+        m1.set (p, 1);
+    m1.set (fxDistGain, 60);
+    m1.set (fxRingDepth, 50);
+    m1.set (fxMid1Gain, 12);
+    m1.set (fxMid1ModDepth, 99);
+    m1.set (fxModFeedback, 99);
+    np.fxPath = 1;
+    for (int type = 0; type < 7; ++type)
+        for (int patch = 0; patch < 3; ++patch)
+        {
+            m1.set (fxModType, type);
+            m1.set (fxPatch, patch);
+            m1.set (fxEchoType, (type + patch) % 4);
+            m1.set (fxRevType, type);
+            play (true);
+            for (int i = 0; i < 4; ++i) play (false);
+            bool finite = true;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 512; ++i)
+                    finite = finite && std::isfinite (out.getSample (c, i)) && std::abs (out.getSample (c, i)) < 8.0f;
+            CHECK (finite);
+            CHECK (energy (out, 0) > 1.0e-6f);
+        }
+    // a block longer than the prepared size is processed in pieces
+    juce::AudioBuffer<float> big (2, 5000);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 37, (juce::uint8) 127), 4000);
+    s.process (big, midi);
+    CHECK (big.getRMSLevel (0, 4000, 1000) > 0.01f);
+
+    // Copy pgm mix to drum: a drum taking a program takes over its mixer
+    s.stereoMixSourceDrum = true;
+    s.getProgram (1).forNote (37)->level = 55;
+    s.drumProgram (0) = 1;
+    play (false);
+    CHECK (s.drumMix[0][37 - firstDrumNote].level == 55);
+    CHECK (&s.stereoMix (0, 37) == &s.drumMix[0][37 - firstDrumNote]);
+
+    // Master level -inf: silence everywhere
+    s.masterLevelDb = Sampler::masterLevelOff;
+    s.drumProgram (0) = 0;
+    play (true);
+    CHECK (out.getMagnitude (0, 512) == 0.0f);
 }
 
 void testSoundEdit()
@@ -353,6 +482,7 @@ int main()
     testProject();
     testPrograms();
     testSoundEdit();
+    testMixer();
     testRecorder();
     if (failures == 0)
         std::cout << "All engine tests passed\n";

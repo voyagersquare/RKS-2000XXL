@@ -75,12 +75,9 @@ void Voice::start (const StartInfo& info, uint64_t startOrder)
     fAttacking = fa > 0.0;
     fDecayMul = (float) std::exp (std::log (0.001) / (decaySeconds (info.filterDecay) * outRate));
 
-    // level: mixer level, velocity sensitivity and equal-power pan
+    // level: MIDI volume, velocity sensitivity and the sound's level
     const float velGain = 1.0f - (info.velToLevel / 100.0f) * (1.0f - vel01);
-    const float lvl = (info.level / 100.0f) * velGain * (s.level / 100.0f);
-    const float p = (info.pan + 50) / 100.0f; // 0..1
-    gainL = lvl * std::cos (p * juce::MathConstants<float>::halfPi);
-    gainR = lvl * std::sin (p * juce::MathConstants<float>::halfPi);
+    gain = (info.level / 100.0f) * velGain * (s.level / 100.0f);
 
     active = true;
 }
@@ -202,8 +199,8 @@ void Voice::renderAdd (float* left, float* right, int numFrames)
             }
         }
 
-        left[i] += l * env * gainL;
-        right[i] += r * env * gainR;
+        left[i] += l * env * gain;
+        right[i] += r * env * gain;
         pos += step;
     }
 }

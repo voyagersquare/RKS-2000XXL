@@ -167,9 +167,10 @@ MainComponent::MainComponent()
         if (old.existsAsFile())
             saved = juce::XmlDocument::parse (old);
     }
-    auto error = deviceManager.initialise (4, 2, saved.get(), true);
+    // outputs: stereo L/R + individual outputs 1..8 (MIXER INDIV / effect outputs), when the device has them
+    auto error = deviceManager.initialise (4, Sampler::maxOutputs, saved.get(), true);
     if (error.isNotEmpty() || deviceManager.getCurrentAudioDevice() == nullptr)
-        error = deviceManager.initialise (0, 2, saved.get(), true); // no usable input: output only
+        error = deviceManager.initialise (0, Sampler::maxOutputs, saved.get(), true); // no usable input: output only
 
     // MIDI: every enabled input plays the sampler; the first time all of them are enabled
     if (saved == nullptr)
@@ -231,18 +232,22 @@ void MainComponent::audioDeviceIOCallbackWithContext (const float* const* in, in
     // input first: some drivers use the same memory for the inputs and the outputs
     recorder.process (in, numIn, n);
 
-    for (int c = 2; c < numOut; ++c)
+    int used = 0;   // stereo + individual outputs the sampler fills
+    while (used < juce::jmin (numOut, Sampler::maxOutputs) && out[used] != nullptr)
+        ++used;
+    for (int c = used; c < numOut; ++c)
         if (out[c] != nullptr)
             juce::FloatVectorOperations::clear (out[c], n);
-    if (numOut <= 0)
+    if (used <= 0)
         return;
 
-    juce::AudioBuffer<float> buf (out, juce::jmin (numOut, 2), n);
+    juce::AudioBuffer<float> buf (out, used, n);
+    juce::AudioBuffer<float> stereo (out, juce::jmin (used, 2), n);
     midiBlock.clear();
     midiCollector.removeNextBlockOfMessages (midiBlock, n);
     sequencer.process (midiBlock, n);   // live notes + recording + playback
     sampler.process (buf, midiBlock);
-    sequencer.addClick (buf);
+    sequencer.addClick (stereo);
     recorder.addMonitor (out[0], numOut > 1 ? out[1] : out[0], n);
 
     // MIDI OUT A / B
@@ -617,8 +622,8 @@ void MainComponent::exportSounds()
 // ------------------------------------------------------------------ dialogs
 void MainComponent::showAudioSettings()
 {
-    // inputs 1/2 = ANALOG, 3/4 = DIGITAL in the SAMPLE screen
-    auto* selector = new juce::AudioDeviceSelectorComponent (deviceManager, 0, 4, 1, 2, false, false, true, false);
+    // inputs 1/2 = ANALOG, 3/4 = DIGITAL in the SAMPLE screen; outputs 1/2 = STEREO, 3..10 = ASSIGNABLE MIX OUT 1..8
+    auto* selector = new juce::AudioDeviceSelectorComponent (deviceManager, 0, 4, 1, Sampler::maxOutputs, false, false, true, false);
     selector->setSize (600, 520);
     launchDialog (selector, "Audio postavke");
 }

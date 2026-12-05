@@ -31,6 +31,38 @@ void Sampler::clearAll()
         d.receiveVolume = true;
         d.midiVolume = 127;
     }
+    for (auto& d : drumMix)
+        for (auto& n : d)
+            n.reset();
+    stereoMixSourceDrum = false;
+    indivFxSourceDrum = false;
+    copyPgmMixToDrum = true;
+    recordMixChanges = false;
+    masterLevelDb = 0;
+    fxDrum = 0;
+    for (auto& p : mixProgramSeen)
+        p = -1;
+}
+
+NoteParams& Sampler::stereoMix (int drum, int note)
+{
+    drum = juce::jlimit (0, numDrums - 1, drum);
+    const int i = juce::jlimit (0, numDrumNotes - 1, note - firstDrumNote);
+    return stereoMixSourceDrum ? drumMix[(size_t) drum][(size_t) i] : getProgram (drumPrograms[(size_t) drum]).notes[(size_t) i];
+}
+
+NoteParams& Sampler::indivFxMix (int drum, int note)
+{
+    drum = juce::jlimit (0, numDrums - 1, drum);
+    const int i = juce::jlimit (0, numDrumNotes - 1, note - firstDrumNote);
+    return indivFxSourceDrum ? drumMix[(size_t) drum][(size_t) i] : getProgram (drumPrograms[(size_t) drum]).notes[(size_t) i];
+}
+
+void Sampler::copyProgramMixToDrum (int drum)
+{
+    auto& pg = getProgram (drumPrograms[(size_t) drum]);
+    for (int i = 0; i < numDrumNotes; ++i)
+        drumMix[(size_t) drum][(size_t) i].copyMixFrom (pg.notes[(size_t) i]);
 }
 
 int Sampler::addProgram (const juce::String& name)
@@ -170,11 +202,21 @@ void Sampler::preview (SamplePtr s)
     previewPending = true;
 }
 
-void Sampler::prepare (double sampleRate, int)
+void Sampler::prepare (double sampleRate, int maxBlockSize)
 {
     rate = sampleRate;
     for (auto& v : voices)
         v.prepare (sampleRate);
+    chunkSize = juce::jlimit (64, 2048, juce::jmax (512, maxBlockSize));
+    tmpL.assign ((size_t) chunkSize, 0.0f);
+    tmpR.assign ((size_t) chunkSize, 0.0f);
+    dummyR.assign ((size_t) chunkSize, 0.0f);
+    for (size_t i = 0; i < sendBuf.size(); ++i)
+    {
+        sendBuf[i].assign ((size_t) chunkSize, 0.0f);
+        sendPtr[i] = sendBuf[i].data();
+    }
+    effects.prepare (sampleRate, chunkSize);
 }
 
 int Sampler::addSound (Sample s)
@@ -288,9 +330,9 @@ void Sampler::noteOn (int drum, int note, int velocity)
     switch (mode)
     {
         case SoundMode::simult:
-            startLayer (drum, note, velocity, *np, var);
-            if (opt1 != nullptr) startLayer (drum, note, velocity, *opt1, var);
-            if (opt2 != nullptr) startLayer (drum, note, velocity, *opt2, var);
+            startLayer (drum, note, note, velocity, *np, var);
+            if (opt1 != nullptr) startLayer (drum, note, np->optNote1, velocity, *opt1, var);
+            if (opt2 != nullptr) startLayer (drum, note, np->optNote2, velocity, *opt2, var);
             break;
         case SoundMode::velSw:
         case SoundMode::dcySw:
@@ -299,19 +341,20 @@ void Sampler::noteOn (int drum, int note, int velocity)
             const int v = mode == SoundMode::velSw ? velocity
                         : (var.type == (int) VarType::decay ? var.value : np->decay.load());
             NoteParams* use = np;
-            if (opt1 != nullptr && v > np->optOver1) use = opt1;
-            if (opt2 != nullptr && v > np->optOver2) use = opt2;
-            startLayer (drum, note, velocity, *use, var);
+            int useNote = note;
+            if (opt1 != nullptr && v > np->optOver1) { use = opt1; useNote = np->optNote1; }
+            if (opt2 != nullptr && v > np->optOver2) { use = opt2; useNote = np->optNote2; }
+            startLayer (drum, note, useNote, velocity, *use, var);
             break;
         }
         case SoundMode::normal:
         default:
-            startLayer (drum, note, velocity, *np, var);
+            startLayer (drum, note, note, velocity, *np, var);
             break;
     }
 }
 
-void Sampler::startLayer (int drum, int note, int velocity, NoteParams& np, Variation var)
+void Sampler::startLayer (int drum, int note, int layerNote, int velocity, NoteParams& np, Variation var)
 {
     SamplePtr sample = getSound (np.sampleIndex.load());
     if (sample == nullptr || sample->numFrames() < 2)
@@ -334,8 +377,8 @@ void Sampler::startLayer (int drum, int note, int velocity, NoteParams& np, Vari
     si.velToLevel = np.velToLevel;
     si.velToFilter = np.velToFilter;
     const auto& ds = drumSettings[(size_t) drum];
-    si.level = ds.receiveVolume ? np.level * ds.midiVolume / 127 : np.level.load();
-    si.pan = np.pan;
+    si.level = ds.receiveVolume ? 100 * ds.midiVolume / 127 : 100;
+    si.mixNote = layerNote;
     si.muteGroup = np.muteGroup;
     si.muteNote1 = np.muteNote1;
     si.muteNote2 = np.muteNote2;
@@ -376,14 +419,137 @@ void Sampler::noteOff (int, int note)
             v.noteOff();
 }
 
+void Sampler::handleMidi (const juce::MidiMessage& m)
+{
+    const int drum = juce::jlimit (0, numDrums - 1, m.getChannel() - 1);
+    if (m.isNoteOn())
+        noteOn (drum, m.getNoteNumber(), m.getVelocity());
+    else if (m.isNoteOff())
+        noteOff (drum, m.getNoteNumber());
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+        for (auto& v : voices)
+            v.quickRelease();
+    else if (m.isController())
+    {
+        const int cc = m.getControllerNumber(), val = m.getControllerValue();
+        lastCC[(size_t) (cc & 127)] = val;
+        if (cc == varCcHigh)
+            pendingVarHigh[(size_t) drum] = val;
+        else if (cc == varCcLow)
+            pendingVar[(size_t) drum] = decodeVariation (pendingVarHigh[(size_t) drum], val);
+        else if (cc == 7 && drumSettings[(size_t) drum].receiveVolume)
+            drumSettings[(size_t) drum].midiVolume = val;
+    }
+    else if (m.isProgramChange() && drumSettings[(size_t) drum].receiveProgramChange)
+    {
+        // the program whose MIDI program change number matches
+        const int pc = m.getProgramChangeNumber() + 1;
+        for (int p = 0; p < numPrograms.load(); ++p)
+            if (programs[(size_t) p]->programChange == pc)
+            {
+                drumPrograms[(size_t) drum] = p;
+                break;
+            }
+    }
+}
+
+void Sampler::renderVoices (float* const* outs, int numOuts, int from, int to)
+{
+    const int len = to - from;
+    if (len <= 0)
+        return;
+    float* L = outs[0] + from;
+    float* R = (numOuts > 1 ? outs[1] : dummyR.data()) + from;
+    const auto& fxPgm = *programs[(size_t) juce::jlimit (0, maxPrograms - 1, drumPrograms[(size_t) juce::jlimit (0, numDrums - 1, fxDrum.load())].load())];
+    constexpr float halfPi = juce::MathConstants<float>::halfPi;
+
+    for (auto& v : voices)
+    {
+        if (! v.isActive())
+            continue;
+        std::fill (tmpL.begin(), tmpL.begin() + len, 0.0f);
+        std::fill (tmpR.begin(), tmpR.begin() + len, 0.0f);
+        v.renderAdd (tmpL.data(), tmpR.data(), len);
+        const float* l = tmpL.data();
+        const float* r = tmpR.data();
+
+        if (v.getNote() == previewNote)
+        {
+            for (int i = 0; i < len; ++i) { L[i] += l[i]; R[i] += r[i]; }
+            continue;
+        }
+        const int drum = v.getDrum();
+        const auto& sm = stereoMix (drum, v.getMixNote());
+        const auto& im = indivFxMix (drum, v.getMixNote());
+
+        // STEREO: level and equal-power pan
+        const float lvl = sm.level.load (std::memory_order_relaxed) / 100.0f;
+        const float p = (sm.pan.load (std::memory_order_relaxed) + 50) / 100.0f;
+        const float panL = std::cos (p * halfPi), panR = std::sin (p * halfPi);
+        const int fxPath = im.fxPath.load (std::memory_order_relaxed);
+        bool direct = true;
+        if (fxPath > 0)
+        {
+            const auto& fs = fxPgm.fx[(size_t) (fxPath - 1)];
+            direct = fs.get (fxMixOn) == 0 || fs.get (fxDirect) != 0;
+        }
+        if (direct && lvl > 0.0f)
+        {
+            const float gl = lvl * panL, gr = lvl * panR;
+            for (int i = 0; i < len; ++i) { L[i] += l[i] * gl; R[i] += r[i] * gr; }
+        }
+
+        // INDIV: mono outputs 1..8 or pairs 1/2 .. 7/8 (device channels 3..10)
+        const int indiv = im.indivOut.load (std::memory_order_relaxed);
+        if (indiv > 0)
+        {
+            const bool follow = im.followStereo.load (std::memory_order_relaxed) != 0;
+            const float il = follow ? lvl : im.indivLevel.load (std::memory_order_relaxed) / 100.0f;
+            if (indiv <= 8)
+            {
+                const int ch = 1 + indiv;
+                if (ch < numOuts && il > 0.0f)
+                {
+                    float* d = outs[ch] + from;
+                    const float g = il * 0.7071f;
+                    for (int i = 0; i < len; ++i) d[i] += (l[i] + r[i]) * g;
+                }
+            }
+            else
+            {
+                const int ch = 2 * (indiv - 8);
+                if (ch + 1 < numOuts && il > 0.0f)
+                {
+                    float* dl = outs[ch] + from;
+                    float* dr = outs[ch + 1] + from;
+                    const float gl = follow ? il * panL : il, gr = follow ? il * panR : il;
+                    for (int i = 0; i < len; ++i) { dl[i] += l[i] * gl; dr[i] += r[i] * gr; }
+                }
+            }
+        }
+
+        // FX send (after the stereo pan, independent of the stereo level)
+        if (fxPath > 0)
+        {
+            const float fl = im.fxLevel.load (std::memory_order_relaxed) / 100.0f * 1.4142f;
+            if (fl > 0.0f)
+            {
+                float* sl = sendPtr[(size_t) (2 * (fxPath - 1))] + from;
+                float* sr = sendPtr[(size_t) (2 * (fxPath - 1) + 1)] + from;
+                const float gl = fl * panL, gr = fl * panR;
+                for (int i = 0; i < len; ++i) { sl[i] += l[i] * gl; sr[i] += r[i] * gr; }
+            }
+        }
+    }
+}
+
 void Sampler::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi)
 {
     const int n = out.getNumSamples();
     out.clear();
-    if (out.getNumChannels() < 1)
+    const int numOuts = juce::jmin (out.getNumChannels(), maxOutputs);
+    if (numOuts < 1 || chunkSize <= 0)
         return;
-    float* L = out.getWritePointer (0);
-    float* R = out.getNumChannels() > 1 ? out.getWritePointer (1) : L;
 
     if (killAllPending.exchange (false))
         for (auto& v : voices)
@@ -405,6 +571,7 @@ void Sampler::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mi
                 if (v.isActive() && v.getNote() == previewNote)
                     v.quickRelease();
             si.note = previewNote;
+            si.mixNote = previewNote;
             si.velocity = 127;
             si.tune = 0; // the voice adds the sound's own tune
             Voice* target = &voices[0];
@@ -414,57 +581,61 @@ void Sampler::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mi
         }
     }
 
-    int pos = 0;
-    auto renderTo = [&] (int until)
+    // Copy pgm mix to drum: a drum that got another program takes over the program's mixer
+    for (int d = 0; d < numDrums; ++d)
     {
-        if (until > pos)
-        {
-            for (auto& v : voices)
-                v.renderAdd (L + pos, R + pos, until - pos);
-            pos = until;
-        }
-    };
+        const int p = drumPrograms[(size_t) d].load();
+        if (mixProgramSeen[(size_t) d].exchange (p) != p && copyPgmMixToDrum)
+            copyProgramMixToDrum (d);
+    }
 
-    for (const auto meta : midi)
+    std::array<float*, maxOutputs> outs {};
+    auto it = midi.cbegin();
+    for (int start = 0; start < n; start += chunkSize)
     {
-        renderTo (juce::jlimit (0, n, meta.samplePosition));
-        const auto m = meta.getMessage();
-        const int drum = juce::jlimit (0, numDrums - 1, m.getChannel() - 1);
-        if (m.isNoteOn())
-            noteOn (drum, m.getNoteNumber(), m.getVelocity());
-        else if (m.isNoteOff())
-            noteOff (drum, m.getNoteNumber());
-        else if (m.isAllNotesOff() || m.isAllSoundOff())
-            for (auto& v : voices)
-                v.quickRelease();
-        else if (m.isController())
+        const int len = juce::jmin (chunkSize, n - start);
+        for (int c = 0; c < numOuts; ++c)
+            outs[(size_t) c] = out.getWritePointer (c) + start;
+        for (auto& sb : sendBuf)
+            std::fill (sb.begin(), sb.begin() + len, 0.0f);
+
+        int pos = 0;
+        for (; it != midi.cend(); ++it)
         {
-            const int cc = m.getControllerNumber(), val = m.getControllerValue();
-            if (cc == varCcHigh)
-                pendingVarHigh[(size_t) drum] = val;
-            else if (cc == varCcLow)
-                pendingVar[(size_t) drum] = decodeVariation (pendingVarHigh[(size_t) drum], val);
-            else if (cc == 7 && drumSettings[(size_t) drum].receiveVolume)
-                drumSettings[(size_t) drum].midiVolume = val;
+            const auto meta = *it;
+            if (meta.samplePosition - start >= len)
+                break;
+            const int at = juce::jlimit (0, len, meta.samplePosition - start);
+            renderVoices (outs.data(), numOuts, pos, at);
+            pos = juce::jmax (pos, at);
+            handleMidi (meta.getMessage());
+            // program changes take the drum mixer along right away
+            for (int d = 0; d < numDrums; ++d)
+            {
+                const int p = drumPrograms[(size_t) d].load();
+                if (mixProgramSeen[(size_t) d].exchange (p) != p && copyPgmMixToDrum)
+                    copyProgramMixToDrum (d);
+            }
         }
-        else if (m.isProgramChange() && drumSettings[(size_t) drum].receiveProgramChange)
+        renderVoices (outs.data(), numOuts, pos, len);
+
+        // effects of the FX drum's program
+        const auto& fxPgm = *programs[(size_t) juce::jlimit (0, maxPrograms - 1, drumPrograms[(size_t) juce::jlimit (0, numDrums - 1, fxDrum.load())].load())];
+        if (numOuts > 1)
+            effects.process (fxPgm.fx, sendPtr.data(), outs.data(), numOuts, len, lastCC.data());
+        else
         {
-            // the program whose MIDI program change number matches
-            const int pc = m.getProgramChangeNumber() + 1;
-            for (int p = 0; p < numPrograms.load(); ++p)
-                if (programs[(size_t) p]->programChange == pc)
-                {
-                    drumPrograms[(size_t) drum] = p;
-                    break;
-                }
+            float* mono[2] = { outs[0], dummyR.data() };
+            effects.process (fxPgm.fx, sendPtr.data(), mono, 2, len, lastCC.data());
         }
     }
-    renderTo (n);
 
+    // Master level on every output, MAIN VOLUME on the stereo outputs
+    const int db = masterLevelDb.load();
+    const float master = db <= masterLevelOff ? 0.0f : juce::Decibels::decibelsToGain ((float) db);
     const float g = masterVolume.load();
-    out.applyGain (0, 0, n, g);
-    if (R != L)
-        out.applyGain (1, 0, n, g);
+    for (int c = 0; c < numOuts; ++c)
+        out.applyGain (c, 0, n, c < 2 ? master * g : master);
 }
 
 std::optional<Sample> Sampler::loadFile (const juce::File& f, juce::AudioFormatManager& fm)

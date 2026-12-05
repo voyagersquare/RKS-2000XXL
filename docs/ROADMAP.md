@@ -30,7 +30,8 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [ ] 16 LEVELS: NOTE VAR tipovi (TUNING, DECAY, ATTACK, FILTER) i Assign prozor
 
 ## 0.4 — miješanje i efekti
-- [ ] MIXER (SHIFT+7): level, pan, FX send, stereo/individual izlazi
+- [x] MIXER (SHIFT+7): level, pan, FX send, stereo/individual izlazi, efekti (2 multi-efekta + 2 reverba)
+- [ ] MIXER: snimanje promjena miksa u sekvencu (Record mix changes)
 - [ ] Efekti po uzoru na EB16: 2× multi-FX (distortion, EQ, modulation, delay) + 2× reverb
 
 ## 0.5 — datoteke

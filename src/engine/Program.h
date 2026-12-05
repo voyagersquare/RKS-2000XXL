@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Effects.h"
 #include "Sample.h"
 
 #include <array>
@@ -81,6 +82,12 @@ struct NoteParams
     std::atomic<int> veloPitch { 0 };      // -120..120
     // Mute assign: this note stops when one of these notes plays
     std::atomic<int> muteNote1 { noteOff_ }, muteNote2 { noteOff_ };
+    // MIXER: individual output, effect send
+    std::atomic<int> indivOut { 0 };       // 0 = off, 1..8 = mono outputs, 9..12 = pairs 1/2 .. 7/8
+    std::atomic<int> indivLevel { 100 };   // 0..100
+    std::atomic<int> followStereo { 0 };   // indiv. level follows the stereo level
+    std::atomic<int> fxPath { 0 };         // 0 = off, 1 = M1, 2 = M2, 3 = R1, 4 = R2
+    std::atomic<int> fxLevel { 100 };      // 0..100
 
     void copyFrom (const NoteParams& o)
     {
@@ -98,7 +105,9 @@ struct NoteParams
             &NoteParams::muteGroup, &NoteParams::level, &NoteParams::pan, &NoteParams::soundMode,
             &NoteParams::optNote1, &NoteParams::optNote2, &NoteParams::optOver1, &NoteParams::optOver2,
             &NoteParams::veloAttack, &NoteParams::veloStart, &NoteParams::veloPitch,
-            &NoteParams::muteNote1, &NoteParams::muteNote2 };
+            &NoteParams::muteNote1, &NoteParams::muteNote2,
+            &NoteParams::indivOut, &NoteParams::indivLevel, &NoteParams::followStereo,
+            &NoteParams::fxPath, &NoteParams::fxLevel };
         return f;
     }
 
@@ -110,6 +119,21 @@ struct NoteParams
         muteGroup = 0; level = 100; pan = 0;
         soundMode = (int) SoundMode::normal; optNote1 = optNote2 = noteOff_; optOver1 = 44; optOver2 = 88;
         veloAttack = 0; veloStart = 0; veloPitch = 0; muteNote1 = muteNote2 = noteOff_;
+        indivOut = 0; indivLevel = 100; followStereo = 0; fxPath = 0; fxLevel = 100;
+    }
+
+    // the MIXER values only (stereo level / pan, individual output, effect send)
+    static const std::vector<std::atomic<int> NoteParams::*>& mixFields()
+    {
+        static const std::vector<std::atomic<int> NoteParams::*> f {
+            &NoteParams::level, &NoteParams::pan, &NoteParams::indivOut, &NoteParams::indivLevel,
+            &NoteParams::followStereo, &NoteParams::fxPath, &NoteParams::fxLevel };
+        return f;
+    }
+    void copyMixFrom (const NoteParams& o)
+    {
+        for (auto f : mixFields())
+            (this->*f).store ((o.*f).load (std::memory_order_relaxed), std::memory_order_relaxed);
     }
 };
 
@@ -120,9 +144,11 @@ struct Program
     bool masterAssign = false;    // Pad assign: MASTER (pads follow the master assign)
     std::array<NoteParams, numDrumNotes> notes;
     std::array<std::atomic<int>, numPads> padNote;
+    std::array<FxSettings, numFxSets> fx;   // MULTI FX1, MULTI FX2, REVERB 1, REVERB 2
 
     Program()
     {
+        resetFx();
         for (int i = 0; i < numPads; ++i)
             padNote[(size_t) i] = defaultPadNotes[(size_t) i];
     }
@@ -135,6 +161,13 @@ struct Program
         for (auto& n : notes) n.reset();
         for (int i = 0; i < numPads; ++i)
             padNote[(size_t) i] = defaultPadNotes[(size_t) i];
+        resetFx();
+    }
+
+    void resetFx()
+    {
+        for (size_t i = 0; i < fx.size(); ++i)
+            fx[i].reset (i >= 2);
     }
 
     void copyFrom (const Program& o)
@@ -146,6 +179,8 @@ struct Program
             notes[i].copyFrom (o.notes[i]);
         for (size_t i = 0; i < padNote.size(); ++i)
             padNote[i] = o.padNote[i].load();
+        for (size_t i = 0; i < fx.size(); ++i)
+            fx[i].copyFrom (o.fx[i]);
     }
 
     // the first pad playing a note, -1 if none

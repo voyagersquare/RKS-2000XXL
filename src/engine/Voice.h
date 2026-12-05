@@ -5,7 +5,7 @@
 namespace rks
 {
 
-// One of the 32 sampler voices: sample playback with pitch, a 12 dB/oct resonant
+// One of the 32 sampler voices (renders unpanned; the sampler routes it through the mixer): sample playback with pitch, a 12 dB/oct resonant
 // low-pass filter and attack/decay envelopes for amplitude and filter cutoff.
 class Voice
 {
@@ -20,7 +20,8 @@ public:
         DecayMode decayMode = DecayMode::end;
         int filterFreq = 100, filterRes = 0, filterEnvAmount = 0, filterAttack = 0, filterDecay = 0;
         int velToLevel = 100, velToFilter = 0;
-        int level = 100, pan = 0;
+        int level = 100;      // MIDI volume (the mixer's level / pan are applied by the sampler)
+        int mixNote = 0;      // the program note whose mixer settings route this voice (-1 = audition)
         int muteGroup = 0;
         int muteNote1 = noteOff_, muteNote2 = noteOff_; // Mute assign: notes that stop this one
         int drum = 0;
@@ -38,6 +39,7 @@ public:
     int getNote() const noexcept { return startInfo.note; }
     int getMuteGroup() const noexcept { return startInfo.muteGroup; }
     int getDrum() const noexcept { return startInfo.drum; }
+    int getMixNote() const noexcept { return startInfo.mixNote; }
     bool isMutedBy (int note) const noexcept { return startInfo.muteNote1 == note || startInfo.muteNote2 == note; }
     uint64_t getOrder() const noexcept { return order; }
 
@@ -66,7 +68,7 @@ private:
     float baseCutoff01 = 1.0f, res01 = 0.0f;
     bool filterOn = false;
 
-    float gainL = 1.0f, gainR = 1.0f;
+    float gain = 1.0f;
 };
 
 } // namespace rks

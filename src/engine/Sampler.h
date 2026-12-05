@@ -73,7 +73,27 @@ public:
     std::array<DrumSettings, numDrums> drumSettings;
     std::atomic<int> lastVelocity { 127 };            // "Velo:" fields show the last pad hit
 
-    std::atomic<float> masterVolume { 0.8f };
+    std::atomic<float> masterVolume { 0.8f };          // MAIN VOLUME knob (stereo outputs)
+
+    // ---- MIXER
+    static constexpr int maxOutputs = 10;              // stereo L/R + individual outputs 1..8
+    // the drums' own mixer (used when a "mix source" is DRUM)
+    std::array<std::array<NoteParams, numDrumNotes>, numDrums> drumMix;
+    std::atomic<bool> stereoMixSourceDrum { false };   // Stereo mix source: DRUM / PROGRAM
+    std::atomic<bool> indivFxSourceDrum { false };     // Indiv/fx source: DRUM / PROGRAM
+    std::atomic<bool> copyPgmMixToDrum { true };       // Copy pgm mix to drum: YES / NO
+    std::atomic<bool> recordMixChanges { false };      // Record mix changes: YES / NO
+    std::atomic<int> masterLevelDb { 0 };              // Master level: -73 (-inf) .. +6 dB
+    static constexpr int masterLevelOff = -73;
+    std::atomic<int> fxDrum { 0 };                     // FX drum: whose program's effect settings play
+    EffectsEngine effects;
+    // the mixer values that route a note: the drum's or the program's, per the mix sources
+    NoteParams& stereoMix (int drum, int note);
+    NoteParams& indivFxMix (int drum, int note);
+    void copyProgramMixToDrum (int drum);
+    // the drum's mixer belongs to its current program (no copy at the next block)
+    void markDrumMixCurrent (int drum) { mixProgramSeen[(size_t) drum] = drumPrograms[(size_t) drum].load(); }
+    FxSettings& fxSet (int set) { return getProgram (drumPrograms[(size_t) juce::jlimit (0, numDrums - 1, fxDrum.load())]).fx[(size_t) juce::jlimit (0, numFxSets - 1, set)]; }
 
     // Load a WAV/AIFF/FLAC file into sound memory (converted to float; keeps its rate).
     static std::optional<Sample> loadFile (const juce::File& f, juce::AudioFormatManager& fm);
@@ -81,7 +101,9 @@ public:
 private:
     void noteOn (int drum, int note, int velocity);
     void noteOff (int drum, int note);
-    void startLayer (int drum, int note, int velocity, NoteParams& np, Variation var);
+    void startLayer (int drum, int note, int layerNote, int velocity, NoteParams& np, Variation var);
+    void handleMidi (const juce::MidiMessage& m);
+    void renderVoices (float* const* outs, int numOuts, int from, int to);
 
     // note variation received just before a note on (controllers 110 + 111), per drum
     std::array<Variation, numDrums> pendingVar {};
@@ -103,6 +125,14 @@ private:
     std::array<std::atomic<int>, numDrums> drumPrograms;
 
     double rate = 44100.0;
+
+    // mixing scratch (sized in prepare; longer blocks are processed in pieces)
+    int chunkSize = 0;
+    std::vector<float> tmpL, tmpR, dummyR;
+    std::array<std::vector<float>, numFxSets * 2> sendBuf;
+    std::array<float*, numFxSets * 2> sendPtr {};
+    std::array<int, 128> lastCC {};                    // rotary speaker speed switch
+    std::array<std::atomic<int>, numDrums> mixProgramSeen;  // for Copy pgm mix to drum
 };
 
 } // namespace rks

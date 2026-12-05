@@ -49,10 +49,149 @@ Sequence Sequencer::blankSequence (int index)
     return sq;
 }
 
+Song Sequencer::blankSong (int index, const juce::String& defaultName)
+{
+    Song sg;
+    sg.name = defaultName + juce::String (index + 1).paddedLeft ('0', 2);
+    return sg;
+}
+
+const juce::StringArray Sequencer::convertTrackStatusNames { "REFERENCED TO 1ST SQ", "OFF TRACKS IGNORED", "MERGED ON MIDI CH." };
+
+Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 99>& seqs, int trackStatus)
+{
+    Sequence out = blankSequence (0);
+    out.name = sg.name;
+    out.loop = false;
+    const Sequence* first = nullptr;
+    std::array<bool, 64> settingsTaken {};
+    std::vector<std::pair<int, int>> mergeKeys;   // (midiOut, drum) of each merged track
+    int64_t offset = 0;
+
+    for (const auto& st : sg.steps)
+    {
+        const auto& sq = seqs[(size_t) juce::jlimit (0, 98, st.seq)];
+        if (! sq.used)
+            continue;
+        if (first == nullptr)
+        {
+            first = &sq;
+            out.tempo = sq.tempo;
+            out.tsigNum = sq.tsigNum;
+            out.tsigDen = sq.tsigDen;
+        }
+        const auto len = sq.lengthTicks();
+        for (int r = 0; r < juce::jmax (1, st.reps); ++r)
+        {
+            for (int t = 0; t < 64; ++t)
+            {
+                const auto& src = sq.tracks[(size_t) t];
+                if (! src.used && src.events.empty())
+                    continue;
+                if (trackStatus == 1 && ! src.on)
+                    continue;
+                int dest = t;
+                if (trackStatus == 2)
+                {
+                    const std::pair<int, int> key { src.midiOut, src.midiOut == 0 ? src.drum : -1 };
+                    auto it = std::find (mergeKeys.begin(), mergeKeys.end(), key);
+                    if (it == mergeKeys.end())
+                    {
+                        if (mergeKeys.size() >= 64)
+                            continue;
+                        mergeKeys.push_back (key);
+                        it = mergeKeys.end() - 1;
+                    }
+                    dest = (int) (it - mergeKeys.begin());
+                }
+                auto& d = out.tracks[(size_t) dest];
+                if (! settingsTaken[(size_t) dest])
+                {
+                    // the track settings of the first sequence that has this track
+                    const auto& ref = (trackStatus == 2 || first == nullptr) ? src : first->tracks[(size_t) t];
+                    d.name = ref.name; d.on = trackStatus == 1 ? true : ref.on; d.drum = ref.drum;
+                    d.midiOut = ref.midiOut; d.veloRatio = ref.veloRatio; d.programChange = ref.programChange;
+                    settingsTaken[(size_t) dest] = true;
+                }
+                d.used = true;
+                for (const auto& e : src.events)
+                    if (e.tick < len)
+                    {
+                        auto c = e;
+                        c.tick += offset;
+                        c.pass = -1;
+                        d.events.push_back (c);
+                    }
+            }
+            offset += len;
+        }
+    }
+    for (auto& t : out.tracks)
+        std::stable_sort (t.events.begin(), t.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick; });
+    const int tpb = out.ticksPerBar();
+    out.bars = juce::jlimit (1, 999, (int) ((offset + tpb - 1) / tpb));
+    out.used = first != nullptr;
+    return out;
+}
+
+void Sequencer::selectSongStep (int step)
+{
+    // (caller holds `lock`, transport stopped)
+    const auto& sg = song();
+    songStep = juce::jlimit (0, (int) sg.steps.size(), step);   // == size: "(end of song)"
+    songRep = 0;
+    if (songStep < (int) sg.steps.size())
+        currentSeq = juce::jlimit (0, 98, sg.steps[(size_t) songStep].seq);
+    locate (0);
+}
+
+int Sequencer::songBarsBefore() const
+{
+    const auto& sg = songs[(size_t) currentSong];
+    int bars = 0;
+    for (int i = 0; i < juce::jmin (songStep, (int) sg.steps.size()); ++i)
+    {
+        const auto& st = sg.steps[(size_t) i];
+        const auto& sq = sequences[(size_t) juce::jlimit (0, 98, st.seq)];
+        if (sq.used)
+            bars += sq.bars * st.reps;
+    }
+    return bars + songRep * sequences[(size_t) currentSeq].bars;
+}
+
+bool Sequencer::advanceSong()
+{
+    const auto& sg = song();
+    const int n = (int) sg.steps.size();
+    if (! juce::isPositiveAndBelow (songStep, n))
+        return false;
+    if (++songRep < sg.steps[(size_t) songStep].reps)
+        return true;                       // the same step again
+    songRep = 0;
+    int step = songStep;
+    for (int guard = 0; guard <= n; ++guard)
+    {
+        if (sg.loop && step == juce::jlimit (0, n - 1, sg.lastLoopStep))
+            step = juce::jlimit (0, n - 1, sg.firstLoopStep);
+        else if (++step >= n)
+            return false;                  // end of song
+        const int sq = juce::jlimit (0, 98, sg.steps[(size_t) step].seq);
+        if (sequences[(size_t) sq].used)   // steps with an unused sequence are skipped
+        {
+            songStep = step;
+            currentSeq = sq;
+            return true;
+        }
+    }
+    return false;
+}
+
 Sequencer::Sequencer()
 {
     for (int i = 0; i < (int) sequences.size(); ++i)
         sequences[(size_t) i] = blankSequence (i);
+    for (int i = 0; i < numSongs; ++i)
+        songs[(size_t) i] = blankSong (i);
     for (auto& h : heldPadNote) h = -1;
     for (auto& v : heldPadVelocity) v = 100;
     recStart.fill (-1);
@@ -445,7 +584,24 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
                 ++t;
                 if (t >= sp->lengthTicks())
                 {
-                    if (nextSeq >= 0 && getRecMode() == RecMode::none)
+                    if (songMode && getRecMode() == RecMode::none)
+                    {
+                        flushOffs (i);
+                        if (advanceSong())
+                        {
+                            sp = &sequences[(size_t) currentSeq];
+                            ++pass;
+                            t = 0;
+                        }
+                        else
+                        {
+                            playing.store (false); // the song has ended
+                            t = 0;
+                            tick.store (t);
+                            break;
+                        }
+                    }
+                    else if (nextSeq >= 0 && getRecMode() == RecMode::none)
                     {
                         switchToNext (i); // NEXT SEQ: the next sequence starts where this one ends
                         t = 0;

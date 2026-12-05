@@ -174,6 +174,16 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   - SAVE: SEQ (`.MID`), ALL PROGRAMS (`.APS` + svi `.SND`), PROGRAM (`.PGM` + njegovi `.SND`), SOUND (`.SND`
     ili `.WAV`). Ime se uređuje kao na originalu (16 znakova); postojeća datoteka traži REPLACE.
   - Za sada: `.ALL` se samo učitava; postavke efekata ne pišu se u .PGM/.APS (čuvaju se u projektu `.rksp`).
+- **SONG (SHIFT + 1), v0.7:** 20 pjesama, svaka do 250 koraka (sekvenca + broj ponavljanja, Reps 1–99).
+  - Srednji red tablice je odabrani korak; kotačić na Step bira korak, na Sequence sekvencu, na Reps ponavljanja.
+    INSERT [F6] umeće korak ispred odabranog, DELETE [F5] briše odabrani.
+  - PLAY START svira pjesmu od prvog koraka, PLAY od odabranog. Now: pokazuje takt od početka pjesme.
+    TEMPO: SEQ (tempo svake sekvence) ili MAS (master tempo). Koraci s praznom sekvencom se preskaču.
+  - LOOP: ON + OPEN WINDOW = Loop Song (First step / Last step / Number of steps).
+  - OPEN WINDOW na Song: ime pjesme, Default name, DELETE (jedna ili ALL SG) i COPY.
+  - CONVRT [F4]: pjesma postaje jedna sekvenca (Track status: REFERENCED TO 1ST SQ, OFF TRACKS IGNORED,
+    MERGED ON MIDI CH.).
+  - Pjesme se spremaju u projekt i učitavaju iz `.ALL` datoteka (LOAD).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

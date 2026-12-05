@@ -37,7 +37,7 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 ## 0.5 — datoteke
 - [x] LOAD / SAVE (SHIFT+3, SHIFT+ENTER): .SND, .PGM, .APS, .MID, .WAV; .ALL učitavanje
 - [ ] SAVE .ALL (sve sekvence i pjesme)
-- [ ] SONG mode (SHIFT+1): 20 pjesama × 250 koraka
+- [x] SONG mode (SHIFT+1): 20 pjesama × 250 koraka, loop, convert u sekvencu
 - [ ] MIDI/SYNC (SHIFT+9): MIDI clock, MTC, MMC; MIDI izlaz po tracku
 
 ## Kasnije

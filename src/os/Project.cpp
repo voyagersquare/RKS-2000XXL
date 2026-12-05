@@ -165,6 +165,28 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
         writeFx (*pe->createNewChildElement ("EFFECTS"), pg.fx);
     }
 
+    {
+        auto* sgs = root->createNewChildElement ("SONGS");
+        sgs->setAttribute ("current", sq.currentSong);
+        sgs->setAttribute ("defaultName", sq.defaultSongName);
+        for (int i = 0; i < Sequencer::numSongs; ++i)
+        {
+            const auto& sg = sq.songs[(size_t) i];
+            if (! sg.used)
+                continue;
+            auto* e = sgs->createNewChildElement ("SONG");
+            e->setAttribute ("index", i);
+            e->setAttribute ("name", sg.name);
+            e->setAttribute ("loop", sg.loop);
+            e->setAttribute ("firstLoopStep", sg.firstLoopStep);
+            e->setAttribute ("lastLoopStep", sg.lastLoopStep);
+            juce::StringArray steps;
+            for (const auto& st : sg.steps)
+                steps.add (juce::String (st.seq) + "," + juce::String (st.reps));
+            e->addTextElement (steps.joinIntoString (";"));
+        }
+    }
+
     auto* sqs = root->createNewChildElement ("SEQUENCES");
     for (int i = 0; i < (int) seqs.size(); ++i)
     {
@@ -303,6 +325,11 @@ void clear (Sampler& sampler, Sequencer& sequencer)
     sequencer.padToInternal = true;
     sequencer.currentSeq = 0;
     sequencer.currentTrack = 0;
+    sequencer.defaultSongName = "Song";
+    for (int i = 0; i < Sequencer::numSongs; ++i)
+        sequencer.songs[(size_t) i] = Sequencer::blankSong (i);
+    sequencer.currentSong = sequencer.songStep = sequencer.songRep = 0;
+    sequencer.songMode = false;
     sequencer.locate (0);
 }
 
@@ -468,6 +495,32 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
 
     const Lock sl (sequencer.lock);
     sequencer.sequences = *seqs;
+    if (auto* sgs = xml->getChildByName ("SONGS"))
+    {
+        sequencer.defaultSongName = sgs->getStringAttribute ("defaultName", "Song");
+        for (int i = 0; i < Sequencer::numSongs; ++i)
+            sequencer.songs[(size_t) i] = Sequencer::blankSong (i, sequencer.defaultSongName);
+        sequencer.currentSong = juce::jlimit (0, Sequencer::numSongs - 1, sgs->getIntAttribute ("current", 0));
+        for (auto* e : sgs->getChildWithTagNameIterator ("SONG"))
+        {
+            const int i = e->getIntAttribute ("index", -1);
+            if (! juce::isPositiveAndBelow (i, Sequencer::numSongs))
+                continue;
+            auto& sg = sequencer.songs[(size_t) i];
+            sg.used = true;
+            sg.name = e->getStringAttribute ("name", sg.name);
+            sg.loop = getBool (*e, "loop", false);
+            for (const auto& st : juce::StringArray::fromTokens (e->getAllSubText(), ";", {}))
+            {
+                auto f = juce::StringArray::fromTokens (st, ",", {});
+                if (f.size() >= 2 && (int) sg.steps.size() < Song::maxSteps)
+                    sg.steps.push_back ({ juce::jlimit (0, 98, f[0].getIntValue()), juce::jlimit (1, 99, f[1].getIntValue()) });
+            }
+            const int last = juce::jmax (0, (int) sg.steps.size() - 1);
+            sg.lastLoopStep = juce::jlimit (0, last, e->getIntAttribute ("lastLoopStep", 0));
+            sg.firstLoopStep = juce::jlimit (0, sg.lastLoopStep, e->getIntAttribute ("firstLoopStep", 0));
+        }
+    }
     if (auto* set = xml->getChildByName ("SETTINGS"))
     {
         sequencer.currentSeq = juce::jlimit (0, 98, set->getIntAttribute ("currentSeq", 0));

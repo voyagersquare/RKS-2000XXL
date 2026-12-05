@@ -52,4 +52,21 @@ struct Sequence
     int64_t lengthTicks() const { return (int64_t) ticksPerBar() * juce::jmax (1, bars); }
 };
 
+// SONG mode: a list of steps, each plays a sequence a number of times.
+struct SongStep
+{
+    int seq = 0;      // 0..98
+    int reps = 1;     // 1..99
+};
+
+struct Song
+{
+    static constexpr int maxSteps = 250;
+    juce::String name;
+    bool used = false;
+    std::vector<SongStep> steps;
+    bool loop = false;
+    int firstLoopStep = 0, lastLoopStep = 0;   // the loop goes from the end of lastLoopStep back to firstLoopStep
+};
+
 } // namespace rks

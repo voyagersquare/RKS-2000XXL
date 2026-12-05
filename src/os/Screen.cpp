@@ -104,4 +104,47 @@ void FieldScreen::drawSoftKeys (LcdScreen& lcd, const std::array<juce::String, 6
     }
 }
 
+void WindowScreen::draw (LcdScreen& lcd)
+{
+    FieldScreen::draw (lcd);
+    for (int i = 0; i < lines.size(); ++i)
+        lcd.text (6, 10 + 10 * (fieldRows + i), lines[i]);
+    lcd.vline (0, 0, 49);
+    lcd.vline (247, 0, 49);
+    lcd.fillRect (0, 50, 248, 10, false);
+    drawSoftKeys (lcd, keys);
+}
+
+void WindowScreen::drawBackground (LcdScreen& lcd)
+{
+    lcd.fillRect (0, 0, 248, 50, false);
+    lcd.fillRect (0, 0, 248, 9, true);
+    lcd.text ((248 - title.length() * LcdScreen::charW) / 2, 0, title, true);
+}
+
+void WindowScreen::onFunction (int f)
+{
+    if (f == 2 && keys[1].isNotEmpty() && onF2) onF2();
+    else if (f == 3 && keys[2].isNotEmpty() && onF3) onF3();
+    else if (f == 4 && keys[3].isNotEmpty()) cancel();
+    else if (f == 5 && keys[4].isNotEmpty() && doIt) doIt();
+}
+
+bool WindowScreen::capturesPads() const
+{
+    return editName != nullptr && (nameField == -2 || (nameField >= 0 && focus == nameField));
+}
+
+void WindowScreen::onPad (int, int, int)
+{
+    if (capturesPads())
+        editName();
+}
+
+void WindowScreen::cancel()
+{
+    if (onCancel) onCancel();
+    machine.closeWindow();
+}
+
 } // namespace rks

@@ -52,5 +52,7 @@ juce::MemoryBlock writeMid (const Sequence& s);
 
 // ---- ALL: the used sequences (index 0..98 -> sequence)
 bool readAll (const juce::MemoryBlock& data, std::array<Sequence, 99>& out);
+// ---- ALL: the 20 songs (unused ones get `defaultName` + number)
+bool readAllSongs (const juce::MemoryBlock& data, std::array<Song, 20>& out, const juce::String& defaultName = "Song");
 
 } // namespace rks::mpcfile

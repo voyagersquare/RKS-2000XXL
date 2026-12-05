@@ -1,6 +1,7 @@
 #include "Machine.h"
 #include "MixerScreens.h"
 #include "DiskScreens.h"
+#include "SongScreens.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
@@ -111,7 +112,9 @@ void Machine::openMode (int digit)
 {
     static const char* names[] = { "", "SONG", "MISC.", "LOAD", "SAMPLE", "TRIM",
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
-    if (digit == 3)
+    if (digit == 1)
+        showScreen (std::make_unique<SongScreen> (*this));
+    else if (digit == 3)
         showScreen (std::make_unique<LoadScreen> (*this));
     else if (digit == 4)
         showScreen (std::make_unique<SampleScreen> (*this));
@@ -177,6 +180,32 @@ void Machine::takeUndoSnapshot()
 
 void Machine::startTransport (bool fromStart)
 {
+    // SONG mode: PLAY / PLAY START on the SONG screen play the song (no recording)
+    if (! sequencer.isPlaying())
+        sequencer.songMode = screen != nullptr && screen->playsSong();
+    if (sequencer.songMode)
+    {
+        recArmed = overdubArmed = false;
+        auto& sg = sequencer.song();
+        const int n = (int) sg.steps.size();
+        if (fromStart || sequencer.songStep >= n)
+        {
+            // from the first step whose sequence is used
+            int st = 0;
+            while (st < n && ! sequencer.sequences[(size_t) juce::jlimit (0, 98, sg.steps[(size_t) st].seq)].used)
+                ++st;
+            if (st >= n)
+            {
+                sequencer.songMode = false;   // nothing to play
+                return;
+            }
+            sequencer.selectSongStep (st);
+        }
+        else if (! sequencer.isPlaying() && ! seq().used)
+            return;
+        sequencer.play (false);
+        return;
+    }
     const auto mode = recArmed ? RecMode::rec : (overdubArmed ? RecMode::overdub : RecMode::none);
     if (mode != RecMode::none && ! sequencer.isPlaying())
         takeUndoSnapshot();

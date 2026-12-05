@@ -125,48 +125,7 @@ bool writeFile (const juce::File& f, const juce::MemoryBlock& data)
 }
 
 // ---------------------------------------------------------------- windows
-class DiskWindow : public FieldScreen
-{
-public:
-    DiskWindow (Machine& m, juce::String t) : FieldScreen (m), title (std::move (t)) {}
-    using FieldScreen::fields;
-    using FieldScreen::focus;
-    void draw (LcdScreen& lcd) override
-    {
-        FieldScreen::draw (lcd);
-        for (int i = 0; i < lines.size(); ++i)
-            lcd.text (6, 10 + 10 * (fieldRows + i), lines[i]);
-        lcd.vline (0, 0, 49);
-        lcd.vline (247, 0, 49);
-        lcd.fillRect (0, 50, 248, 10, false);
-        drawSoftKeys (lcd, keys);
-    }
-    void onFunction (int f) override
-    {
-        if (f == 3 && keys[2].isNotEmpty() && onF3) onF3();
-        else if (f == 4 && keys[3].isNotEmpty()) cancel();
-        else if (f == 5 && keys[4].isNotEmpty() && doIt) doIt();
-    }
-
-    std::array<juce::String, 6> keys { "", "", "", "CANCEL", "DO IT", "" };
-    juce::StringArray lines;     // text under the fields
-    int fieldRows = 0;
-    std::function<void()> doIt, onF3, onCancel;
-
-protected:
-    void drawBackground (LcdScreen& lcd) override
-    {
-        lcd.fillRect (0, 0, 248, 50, false);
-        lcd.fillRect (0, 0, 248, 9, true);
-        lcd.text ((248 - title.length() * LcdScreen::charW) / 2, 0, title, true);
-    }
-    void cancel()
-    {
-        if (onCancel) onCancel();
-        machine.closeWindow();
-    }
-    juce::String title;
-};
+using DiskWindow = WindowScreen;
 
 void finish (Machine& m, const juce::String& msg)
 {
@@ -325,7 +284,7 @@ std::unique_ptr<Screen> loadSequenceWindow (Machine& m, const juce::File& f)
 std::unique_ptr<Screen> loadAllWindow (Machine& m, const juce::File& f)
 {
     auto w = std::make_unique<DiskWindow> (m, "Load All Sequences");
-    w->lines = { f.getFileName(), "Sve sekvence u memoriji", "bit ce zamijenjene." };
+    w->lines = { f.getFileName(), "Sve sekvence i pjesme u memoriji", "bit ce zamijenjene." };
     w->doIt = [&m, f]
     {
         juce::MemoryBlock data;
@@ -333,10 +292,18 @@ std::unique_ptr<Screen> loadAllWindow (Machine& m, const juce::File& f)
         auto seqs = std::make_unique<std::array<Sequence, 99>>();
         if (! mpcfile::readAll (data, *seqs))
             return finish (m, f.getFileName() + " nije ALL datoteka");
+        auto songs = std::make_unique<std::array<Song, Sequencer::numSongs>>();
+        const bool withSongs = mpcfile::readAllSongs (data, *songs, m.sequencer.defaultSongName);
         m.sequencer.sequences = *seqs;
-        int n = 0;
+        int n = 0, ns = 0;
         for (auto& s : *seqs) n += s.used ? 1 : 0;
-        finish (m, "Ucitano sekvenci: " + juce::String (n));
+        if (withSongs)
+        {
+            m.sequencer.songs = *songs;
+            m.sequencer.songStep = m.sequencer.songRep = 0;
+            for (auto& sg : *songs) ns += sg.used ? 1 : 0;
+        }
+        finish (m, "Ucitano sekvenci: " + juce::String (n) + ", pjesama: " + juce::String (ns));
     };
     return w;
 }

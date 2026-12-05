@@ -255,6 +255,66 @@ int main()
         CHECK (! ev.empty() && ev[0].tune == -120); // overdub recorded the slider
     }
 
+    // ---- SONG: step 1 = Sq01 x2, step 2 = Sq02 x1; then the loop and CONVRT
+    {
+        Rig r;
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            for (int i = 0; i < 2; ++i)
+            {
+                auto& sq = r.s.sequences[(size_t) i];
+                sq.used = true; sq.tempo = 120.0; sq.bars = 1; sq.loop = true;
+                sq.tracks[0].used = true;
+                sq.tracks[0].events.push_back ({ 0, i == 0 ? 36 : 38, 100, 24 });
+            }
+            r.s.sequences[2].used = false;   // a step with an unused sequence is skipped
+            auto& sg = r.s.song();
+            sg.used = true;
+            sg.steps = { { 0, 2 }, { 2, 1 }, { 1, 1 } };
+            r.s.songMode = true;
+            r.s.selectSongStep (0);
+            r.s.play (false);
+        }
+        r.run (650); // 3 bars = 600 blocks, then the song has ended
+        std::vector<int> notes;
+        for (auto& p : r.played) notes.push_back (p.second);
+        CHECK ((notes == std::vector<int> { 36, 36, 38 }));
+        CHECK (! r.s.isPlaying());
+
+        // loop: back from step 3 to step 3 -> Sq02 over and over
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            auto& sg = r.s.song();
+            sg.loop = true; sg.firstLoopStep = 2; sg.lastLoopStep = 2;
+            r.s.selectSongStep (0);
+            r.s.play (false);
+        }
+        r.played.clear();
+        r.run (1050);  // 5 bars
+        notes.clear();
+        for (auto& p : r.played) notes.push_back (p.second);
+        CHECK ((notes == std::vector<int> { 36, 36, 38, 38, 38, 38 }));
+        CHECK (r.s.isPlaying());
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            CHECK (r.s.songBarsBefore() == 2); // step 1 (Sq01 x2) and step 2 (unused) before step 3
+        }
+        r.stop();
+
+        // CONVRT: one sequence of 3 bars with the notes at their song positions
+        const juce::SpinLock::ScopedLockType sl (r.s.lock);
+        auto conv = Sequencer::songToSequence (r.s.song(), r.s.sequences, 0);
+        CHECK (conv.used && conv.bars == 3);
+        const auto& ev = conv.tracks[0].events;
+        CHECK (ev.size() == 3);
+        if (ev.size() == 3)
+            CHECK (ev[0].tick == 0 && ev[0].note == 36 && ev[1].tick == 384 && ev[2].tick == 768 && ev[2].note == 38);
+        // OFF TRACKS IGNORED: a muted track is left out
+        r.s.sequences[1].tracks[0].on = false;
+        conv = Sequencer::songToSequence (r.s.song(), r.s.sequences, 1);
+        CHECK (conv.tracks[0].events.size() == 2);
+    }
+
     std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }

@@ -41,6 +41,8 @@ public:
     virtual bool onNoteVariationSlider (float /*v01*/) { return false; }
     // the drum the pads play while this screen is shown (-1 = the current track's)
     virtual int padDrum() const { return parent != nullptr ? parent->padDrum() : -1; }
+    // SONG mode: PLAY / PLAY START play the current song while this screen is shown
+    virtual bool playsSong() const { return parent != nullptr && parent->playsSong(); }
 
     // a window opened over another screen draws that screen first
     Screen* parent = nullptr;
@@ -84,6 +86,34 @@ protected:
     std::vector<Field> fields;
     int focus = 0;
     juce::String typed; // digits typed so far
+};
+
+// A window with a title bar over the screen below: fields, text lines under them and
+// soft keys. F3 / F4 (CANCEL or CLOSE) / F5 (DO IT) call the handlers that are set.
+class WindowScreen : public FieldScreen
+{
+public:
+    WindowScreen (Machine& m, juce::String t) : FieldScreen (m), title (std::move (t)) {}
+    using FieldScreen::fields;
+    using FieldScreen::focus;
+    void draw (LcdScreen& lcd) override;
+    void onFunction (int f) override;
+    void onPad (int padIndex, int note, int velocity) override;
+    bool capturesPads() const override;
+
+    std::array<juce::String, 6> keys { "", "", "", "CANCEL", "DO IT", "" };
+    juce::StringArray lines;     // text under the fields
+    int fieldRows = 0;
+    std::function<void()> doIt, onF2, onF3, onCancel;
+    // the field (index) whose value is a name: pads open the Name window for it
+    // (-1 = none, -2 = every field)
+    int nameField = -1;
+    std::function<void()> editName;
+
+protected:
+    void drawBackground (LcdScreen& lcd) override;
+    void cancel();
+    juce::String title;
 };
 
 } // namespace rks

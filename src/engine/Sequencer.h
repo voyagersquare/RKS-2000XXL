@@ -51,6 +51,26 @@ public:
     int nextSeq = -1;        // NEXT SEQ: plays after the current one ends (-1 = none)
     std::atomic<bool> suddenRequested { false }; // NEXT SEQ "SUDDEN": switch now
 
+    // ---- SONG mode (guarded by `lock`)
+    static constexpr int numSongs = 20;
+    std::array<Song, numSongs> songs;
+    int currentSong = 0;
+    juce::String defaultSongName { "Song" };
+    bool songMode = false;   // the transport plays the current song (set by PLAY on the SONG screen)
+    int songStep = 0;        // the step playing / selected
+    int songRep = 0;         // repetitions of that step already played
+    Song& song() { return songs[(size_t) currentSong]; }
+    static Song blankSong (int index, const juce::String& defaultName = "Song");
+    // SONG > CONVRT: the song as one sequence. trackStatus: 0 REFERENCED TO 1ST SQ (track i of every
+    // step goes to track i, with the settings of the first sequence), 1 OFF TRACKS IGNORED (the same,
+    // without the tracks that are off), 2 MERGED ON MIDI CH. (tracks with the same output are merged)
+    static const juce::StringArray convertTrackStatusNames;
+    static Sequence songToSequence (const Song& sg, const std::array<Sequence, 99>& seqs, int trackStatus);
+    // song position: selects the step (stopped), its sequence and its first tick
+    void selectSongStep (int step);
+    // bars played before the current pass of the current step (for the Now: field)
+    int songBarsBefore() const;
+
     // a blank sequence with the default names (Sequence01, Track-01 ...)
     static Sequence blankSequence (int index);
 
@@ -121,6 +141,8 @@ private:
     void emitToTrackOut (const Track& tr, const juce::MidiMessage& m, int samplePos);
     void flushOffs (int samplePos);
     void finishHeldRecordings (Sequence& sq);
+    // end of a sequence in SONG mode: next repetition / step; false = the song has ended
+    bool advanceSong();
 
     double rate = 44100.0;
     std::atomic<bool> playing { false };

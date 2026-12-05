@@ -664,6 +664,43 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
 }
 
 // ================================================================ ALL
+bool readAllSongs (const juce::MemoryBlock& data, std::array<Song, 20>& out, const juce::String& defaultName)
+{
+    static const char magic[] = "MPC2KXL ALL 1.00";
+    constexpr size_t songsStart = 2064 + 99 * 18;
+    constexpr size_t songSize = 528;
+    if (data.getSize() < songsStart + 20 * songSize || std::memcmp (data.getData(), magic, 16) != 0)
+        return false;
+    Reader r (data);
+    for (int i = 0; i < 20; ++i)
+    {
+        // name 16, 250 steps (sequence, repeats; 0xff = end), 2 bytes, used, loop first / last step, loop on
+        const size_t base = songsStart + (size_t) i * songSize;
+        auto& sg = out[(size_t) i];
+        sg = Song();
+        r.pos = base;
+        sg.name = r.text (16).trimEnd();
+        for (int k = 0; k < Song::maxSteps; ++k)
+        {
+            const int seq = r.u8(), reps = r.u8();
+            if (seq == 0xff)
+                break;
+            sg.steps.push_back ({ juce::jlimit (0, 98, seq), juce::jlimit (1, 99, reps) });
+        }
+        r.pos = base + 16 + 500 + 2;
+        sg.used = (r.u8() & 1) != 0;
+        sg.firstLoopStep = r.u8();
+        sg.lastLoopStep = r.u8();
+        sg.loop = (r.u8() & 1) != 0;
+        const int last = juce::jmax (0, (int) sg.steps.size() - 1);
+        sg.lastLoopStep = juce::jlimit (0, last, sg.lastLoopStep);
+        sg.firstLoopStep = juce::jlimit (0, sg.lastLoopStep, sg.firstLoopStep);
+        if (! sg.used)
+            sg.name = defaultName + juce::String (i + 1).paddedLeft ('0', 2);
+    }
+    return true;
+}
+
 bool readAll (const juce::MemoryBlock& data, std::array<Sequence, 99>& out)
 {
     static const char magic[] = "MPC2KXL ALL 1.00";

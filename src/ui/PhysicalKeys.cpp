@@ -10,8 +10,15 @@ namespace rks::physkeys
 {
 bool isDown (int scanCode)
 {
-    // scan code -> virtual key in the keyboard layout that is active right now
-    const UINT vk = MapVirtualKeyW ((UINT) scanCode, MAPVK_VSC_TO_VK);
+    // Windows reports keys by "virtual key", which depends on the keyboard layout (on a
+    // Croatian layout the key left of X is VK_Y, on an English one VK_Z). Translate the
+    // physical key position (scan code) with the layout of the window being typed into,
+    // so a pad always sits on the same physical key, whatever the layout.
+    HWND fg = GetForegroundWindow();
+    HKL layout = GetKeyboardLayout (fg != nullptr ? GetWindowThreadProcessId (fg, nullptr) : 0);
+    UINT vk = MapVirtualKeyExW ((UINT) scanCode, MAPVK_VSC_TO_VK, layout);
+    if (vk == 0)
+        vk = MapVirtualKeyW ((UINT) scanCode, MAPVK_VSC_TO_VK);
     return vk != 0 && (GetAsyncKeyState ((int) vk) & 0x8000) != 0;
 }
 } // namespace rks::physkeys

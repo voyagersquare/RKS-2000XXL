@@ -1,0 +1,161 @@
+#include "MainScreen.h"
+#include "Machine.h"
+
+namespace rks
+{
+
+static juce::String two (int v) { return juce::String (v).paddedLeft ('0', 2); }
+
+MainScreen::MainScreen (Machine& m) : FieldScreen (m)
+{
+    auto& M = machine;
+
+    // ---- line 1
+    fields.push_back ({ "Sq:", 1, 0, 16,
+        [&M] { auto& s = M.seq(); return two (M.currentSeq + 1) + "-" + (s.used ? s.name : juce::String ("(Unused)")); },
+        [&M] (int d) { M.selectSequence (juce::jlimit (0, 98, M.currentSeq + d)); },
+        [&M] (int v) { M.selectSequence (juce::jlimit (1, 99, v) - 1); } });
+
+    fields.push_back ({ "Now:", 168, 0, 9,
+        [&M] { return M.transport.positionString(); },
+        [&M] (int d) {
+            const auto bar = M.transport.ticksPerBar();
+            auto t = (M.transport.getTick() / bar + d) * bar;
+            M.transport.setTick (juce::jlimit<int64_t> (0, M.transport.lengthTicks() - 1, t));
+        },
+        {} });
+
+    // ---- line 2 (inside the frame)
+    fields.push_back ({ juce::String::charToString ((juce::juce_wchar) 0x2669) + ":", 4, 10, 5,
+        [&M] { return juce::String (M.tempo(), 1).paddedLeft (' ', 5); },
+        [&M] (int d) { M.setTempo (M.tempo() + d * (M.isShiftHeld() ? 1.0 : 0.1)); },
+        [&M] (int v) { M.setTempo (v / 10.0); } });
+
+    fields.push_back ({ "", 46, 10, 5,
+        [&M] { return juce::String (M.masterTempo ? "(MAS)" : "(SEQ)"); },
+        [&M] (int) { M.masterTempo = ! M.masterTempo; M.syncTransport(); },
+        {} });
+
+    fields.push_back ({ "Timing:", 96, 10, 7,
+        [&M] { return Machine::timingNames[M.timingIndex]; },
+        [&M] (int d) { M.timingIndex = juce::jlimit (0, Machine::timingNames.size() - 1, M.timingIndex + d); },
+        {} });
+
+    fields.push_back ({ "Tsig:", 186, 10, 5,
+        [&M] { return juce::String (M.seq().tsigNum).paddedLeft (' ', 2) + "/" + juce::String (M.seq().tsigDen).paddedLeft (' ', 2); },
+        [&M] (int d) {
+            // TODO: the real unit opens the "Change Tsig" window (per bar); here it changes the whole sequence
+            M.seq().tsigNum = juce::jlimit (1, 32, M.seq().tsigNum + d);
+            M.syncTransport();
+        },
+        {} });
+
+    // ---- line 3
+    fields.push_back ({ "Count:", 4, 20, 3,
+        [&M] { return juce::String (M.transport.count ? " ON" : "OFF"); },
+        [&M] (int d) { M.transport.count = d > 0; },
+        {} });
+
+    fields.push_back ({ "Loop:", 118, 20, 3,
+        [&M] { return juce::String (M.seq().loop ? " ON" : "OFF"); },
+        [&M] (int d) { M.seq().loop = d > 0; M.syncTransport(); },
+        {} });
+
+    fields.push_back ({ "Bars:", 186, 20, 3,
+        [&M] { return juce::String (M.seq().bars).paddedLeft (' ', 3); },
+        [&M] (int d) { M.seq().bars = juce::jlimit (1, 999, M.seq().bars + d); M.syncTransport(); },
+        [&M] (int v) { M.seq().bars = juce::jlimit (1, 999, v); M.syncTransport(); } });
+
+    // ---- line 4
+    fields.push_back ({ "Tr:", 2, 30, 16,
+        [&M] { auto& t = M.track(); return two (M.currentTrack + 1) + "-" + (t.used ? t.name : juce::String ("(Unused)")); },
+        [&M] (int d) { M.currentTrack = juce::jlimit (0, 63, M.currentTrack + d); },
+        [&M] (int v) { M.currentTrack = juce::jlimit (1, 64, v) - 1; } });
+
+    fields.push_back ({ "ON:", 137, 30, 3,
+        [&M] { return juce::String (M.track().on ? "YES" : " NO"); },
+        [&M] (int d) { M.track().on = d > 0; },
+        {} });
+
+    fields.push_back ({ "Pgm:", 190, 30, 3,
+        [&M] { auto v = M.track().programChange; return v == 0 ? juce::String ("OFF") : juce::String (v).paddedLeft (' ', 3); },
+        [&M] (int d) { M.track().programChange = juce::jlimit (0, 128, M.track().programChange + d); },
+        [&M] (int v) { M.track().programChange = juce::jlimit (0, 128, v); } });
+
+    // ---- line 5
+    fields.push_back ({ "S:", 8, 40, 5,
+        [&M] { return "DRUM" + juce::String (M.track().drum + 1); },
+        [&M] (int d) { M.track().drum = juce::jlimit (0, 3, M.track().drum + d); },
+        {} });
+
+    fields.push_back ({ ":", 50, 40, 3,
+        [&M] {
+            const int c = M.track().midiOut;
+            return c == 0 ? juce::String ("OFF") : juce::String ((c - 1) % 16 + 1).paddedLeft (' ', 2) + (c > 16 ? "B" : "A");
+        },
+        [&M] (int d) { M.track().midiOut = juce::jlimit (0, 32, M.track().midiOut + d); },
+        {} });
+
+    Field pgmName;
+    pgmName.x = 80; pgmName.y = 40; pgmName.width = 16; pgmName.selectable = false;
+    pgmName.text = [&M] {
+        const int p = M.sampler.drumProgram (M.track().drum).load();
+        return M.sampler.getProgram (p).name;
+    };
+    fields.push_back (pgmName);
+
+    fields.push_back ({ "Velo%:", 178, 40, 3,
+        [&M] { return juce::String (M.track().veloRatio).paddedLeft (' ', 3); },
+        [&M] (int d) { M.track().veloRatio = juce::jlimit (1, 200, M.track().veloRatio + d); },
+        [&M] (int v) { M.track().veloRatio = juce::jlimit (1, 200, v); } });
+}
+
+void MainScreen::drawBackground (LcdScreen&) {}
+
+void MainScreen::drawFrame (LcdScreen& lcd)
+{
+    // frame around the sequence settings and the track settings
+    lcd.hline (0, 247, 9);
+    lcd.hline (0, 247, 29);
+    lcd.hline (0, 247, 49);
+    lcd.vline (0, 9, 49);
+    lcd.vline (247, 9, 49);
+}
+
+void MainScreen::draw (LcdScreen& lcd)
+{
+    FieldScreen::draw (lcd);
+    drawFrame (lcd); // after the text, so the blank parts of the glyph cells do not erase the lines
+    drawSoftKeys (lcd, { "STEP", "EDIT", "TrMUTE", "SOLO", "Tr -", "Tr +" });
+}
+
+void MainScreen::onFunction (int f)
+{
+    switch (f)
+    {
+        case 5: machine.currentTrack = juce::jmax (0, machine.currentTrack - 1); break;
+        case 6: machine.currentTrack = juce::jmin (63, machine.currentTrack + 1); break;
+        case 1: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "STEP EDIT")); return;
+        case 2: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "EDIT SEQUENCE")); return;
+        case 3: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "TRACK MUTE")); return;
+        case 4: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "TRACK SOLO")); return;
+        default: break;
+    }
+    machine.requestRedraw();
+}
+
+void MainScreen::onOpenWindow()
+{
+    // TODO: Sequence / Tempo Change / Time Correct / Count-Metronome / Track windows
+}
+
+void PlaceholderScreen::draw (LcdScreen& lcd)
+{
+    lcd.clear();
+    lcd.fillRect (0, 0, 248, 10, true);
+    lcd.text (2, 0, name, true);
+    lcd.text (2, 20, "This page is not emulated yet.");
+    lcd.text (2, 30, "Press MAIN SCREEN to return.");
+}
+
+} // namespace rks

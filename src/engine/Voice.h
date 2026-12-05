@@ -1,0 +1,67 @@
+#pragma once
+
+#include "Program.h"
+
+namespace rks
+{
+
+// One of the 32 sampler voices: sample playback with pitch, a 12 dB/oct resonant
+// low-pass filter and attack/decay envelopes for amplitude and filter cutoff.
+class Voice
+{
+public:
+    struct StartInfo
+    {
+        SamplePtr sample;
+        int note = 0;
+        int velocity = 127;   // 1..127
+        int tune = 0;         // total tune, 1/10 semitones
+        int attack = 0, decay = 5;
+        DecayMode decayMode = DecayMode::end;
+        int filterFreq = 100, filterRes = 0, filterEnvAmount = 0, filterAttack = 0, filterDecay = 0;
+        int velToLevel = 100, velToFilter = 0;
+        int level = 100, pan = 0;
+        int muteGroup = 0;
+        VoiceOverlap overlap = VoiceOverlap::poly;
+    };
+
+    void prepare (double outputSampleRate);
+    void start (const StartInfo& info, uint64_t startOrder);
+    void noteOff();            // only matters for NOTE OFF voice overlap
+    void quickRelease();       // fast fade (voice stealing, mute groups, mono overlap)
+    void renderAdd (float* left, float* right, int numFrames);
+
+    bool isActive() const noexcept { return active; }
+    int getNote() const noexcept { return startInfo.note; }
+    int getMuteGroup() const noexcept { return startInfo.muteGroup; }
+    uint64_t getOrder() const noexcept { return order; }
+
+private:
+    static double attackSeconds (int v);
+    static double decaySeconds (int v);
+    float cutoffHz (float amount01) const;
+
+    StartInfo startInfo;
+    bool active = false;
+    double outRate = 44100.0;
+    double pos = 0.0, step = 1.0;
+    uint64_t order = 0;
+
+    // amplitude envelope
+    enum class Stage { attack, sustain, decay, release, done } stage = Stage::done;
+    float env = 0.0f, attackInc = 1.0f, decayMul = 0.0f, releaseMul = 0.0f;
+    double decayStartPos = 0.0;
+
+    // filter envelope (0..1)
+    float fEnv = 0.0f, fAttackInc = 1.0f, fDecayMul = 1.0f;
+    bool fAttacking = true;
+
+    // state variable filter (TPT), one per channel
+    float ic1[2] {}, ic2[2] {};
+    float baseCutoff01 = 1.0f, res01 = 0.0f;
+    bool filterOn = false;
+
+    float gainL = 1.0f, gainR = 1.0f;
+};
+
+} // namespace rks

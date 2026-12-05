@@ -74,7 +74,7 @@ void testProject()
         before = project::fingerprint (sampler, seq);
     }
 
-    juce::TemporaryFile tf (juce::String (project::extension));
+    juce::TemporaryFile tf { juce::String (project::extension) };
     const auto saved = project::save (tf.getFile(), sampler, seq);
     CHECK (saved.wasOk());
     CHECK (tf.getFile().getSize() > 1000);

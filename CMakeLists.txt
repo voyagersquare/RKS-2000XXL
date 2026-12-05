@@ -49,10 +49,12 @@ target_sources(RKS2000XXL PRIVATE
     src/os/SequencerScreens.cpp
     src/os/StepEditScreen.cpp
     src/os/ProgramScreens.cpp
+    src/os/TrimScreens.cpp
     src/os/EditSequenceScreen.cpp
     src/os/Project.cpp
     src/engine/Recorder.cpp
-    src/engine/LoopbackCapture.cpp)
+    src/engine/LoopbackCapture.cpp
+    src/engine/SoundEdit.cpp)
 
 target_include_directories(RKS2000XXL PRIVATE src)
 
@@ -103,7 +105,8 @@ target_link_libraries(RKSTests PRIVATE juce::juce_audio_basics PUBLIC juce::juce
 juce_add_console_app(RKSEngineTests PRODUCT_NAME "RKSEngineTests")
 target_sources(RKSEngineTests PRIVATE tests/EngineTest.cpp
     src/engine/Sampler.cpp src/engine/Voice.cpp src/engine/Sequencer.cpp
-    src/engine/Recorder.cpp src/engine/LoopbackCapture.cpp src/os/Project.cpp)
+    src/engine/Recorder.cpp src/engine/LoopbackCapture.cpp
+    src/engine/SoundEdit.cpp src/os/Project.cpp)
 target_include_directories(RKSEngineTests PRIVATE src)
 target_compile_definitions(RKSEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(RKSEngineTests PRIVATE juce::juce_audio_formats PUBLIC juce::juce_recommended_config_flags)

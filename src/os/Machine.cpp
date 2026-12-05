@@ -3,6 +3,7 @@
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
 #include "ProgramScreens.h"
+#include "TrimScreens.h"
 
 namespace rks
 {
@@ -110,10 +111,26 @@ void Machine::openMode (int digit)
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
     if (digit == 4)
         showScreen (std::make_unique<SampleScreen> (*this));
+    else if (digit == 5)
+        TrimScreenBase::showPage (*this, TrimScreenBase::state.page);
     else if (digit == 6)
         showScreen (std::make_unique<SelectDrumScreen> (*this));
     else if (digit >= 1 && digit <= 9)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
+}
+
+void Machine::setNoteVariation (float v01)
+{
+    {
+        // SHIFT + slider sets St:, End:, To: ... in the TRIM screens
+        const Lock sl (sequencer.lock);
+        if (shiftHeld && screen != nullptr && screen->onNoteVariationSlider (v01))
+        {
+            lcdDirty = true;
+            return;
+        }
+    }
+    sequencer.nvSlider = v01;
 }
 
 void Machine::resetAfterLoad()

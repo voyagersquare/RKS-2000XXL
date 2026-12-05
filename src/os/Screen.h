@@ -37,6 +37,8 @@ public:
     // live screens (meters...): redrawn on every frame, tick() runs before each redraw
     virtual bool animates() const { return false; }
     virtual void tick() {}
+    // SHIFT + NOTE VARIATION slider (TRIM: sets St:, End: ...); true = used
+    virtual bool onNoteVariationSlider (float /*v01*/) { return false; }
     // the drum the pads play while this screen is shown (-1 = the current track's)
     virtual int padDrum() const { return parent != nullptr ? parent->padDrum() : -1; }
 

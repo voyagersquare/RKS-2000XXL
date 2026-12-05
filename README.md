@@ -137,6 +137,13 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   - SHIFT + AFTER otvara prozor za dodjelu: nota, parametar, raspon i MIDI controller.
   - AFTER: klizač djeluje i na sekvencu, a u OVERDUB načinu se snima.
   - Vrijednost se snima s notom i vidi u STEP EDIT polju Tun/Dcy/Atk/Fil (SHIFT + kotač mijenja vrstu).
+- **TRIM (SHIFT + 5):** valni oblik zvuka na LCD-u i stranice:
+  - TRIM: St/End, View L/R. LOOP: To, Lngth/End, Loop ON/OFF. ZONE: do 16 zona. PARAMS: Level, Tune, Beat, Sample/New tempo.
+  - OPEN WINDOW na St/End/To otvara fini prozor s povećanjem vala (ZOOM- / ZOOM+, VARI/FIX).
+  - EDIT [F5]: DISCARD, LOOP FROM ST TO END, SECTION, INSERT, DELETE, SILENCE, REVERSE, TIME STRETCH (+ BPM), SLICE SOUND (iz ZONE, s novim programom).
+  - PLAY X [F6]: ALL, ZONE, BEFOR ST, BEFOR TO, AFTR END.
+  - Prozor Sound (OPEN WINDOW na Snd:): ime, podaci, DELETE, COPY, CONVRT (STEREO TO MONO, MONO TO STEREO, RE-SAMPLE).
+  - SHIFT + klizač NOTE VARIATION postavlja odabrano polje St/End/To.
 - **16 LEVELS:** prozor Assign 16 levels, u kojem se bira VELOCITY ili NOTE VAR (TUNING od Original key pada, DECAY, ATTACK, FILTER).
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).

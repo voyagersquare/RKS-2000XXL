@@ -195,6 +195,54 @@ SamplePtr Sampler::getSound (int index) const
     return juce::isPositiveAndBelow (index, (int) sounds.size()) ? sounds[(size_t) index] : nullptr;
 }
 
+void Sampler::setSound (int index, SamplePtr s)
+{
+    const juce::SpinLock::ScopedLockType sl (soundLock);
+    if (juce::isPositiveAndBelow (index, (int) sounds.size()) && s != nullptr)
+        sounds[(size_t) index] = std::move (s);
+}
+
+void Sampler::editSound (int index, const std::function<void (Sample&)>& edit)
+{
+    auto cur = getSound (index);
+    if (cur == nullptr)
+        return;
+    auto n = withNewSettings (cur);
+    edit (*n);
+    n->end = juce::jlimit (1, n->numFrames(), n->end > 0 ? n->end : n->numFrames());
+    n->start = juce::jlimit (0, n->end - 1, n->start);
+    n->loopTo = juce::jlimit (0, n->end - 1, n->loopTo);
+    setSound (index, std::move (n));
+}
+
+void Sampler::deleteSound (int index)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (soundLock);
+        if (! juce::isPositiveAndBelow (index, (int) sounds.size()))
+            return;
+        sounds.erase (sounds.begin() + index);
+    }
+    for (auto& p : programs)
+        for (auto& np : p->notes)
+        {
+            const int i = np.sampleIndex.load();
+            if (i == index) np.sampleIndex = -1;
+            else if (i > index) np.sampleIndex = i - 1;
+        }
+}
+
+void Sampler::deleteAllSounds()
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (soundLock);
+        sounds.clear();
+    }
+    for (auto& p : programs)
+        for (auto& np : p->notes)
+            np.sampleIndex = -1;
+}
+
 int Sampler::getNumSounds() const
 {
     const juce::SpinLock::ScopedLockType sl (soundLock);

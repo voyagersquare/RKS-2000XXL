@@ -29,7 +29,7 @@ public:
     void padDown (int pad /*0..15, PAD 1..16*/, int velocity);
     void padUp (int pad);
     void dataWheel (int steps);
-    void setNoteVariation (float v01) { sequencer.nvSlider = v01; }
+    void setNoteVariation (float v01);
     void setMainVolume (float v01);
     void setRecGain (float v01) { recGain = v01; recorder.gain = 4.0f * v01 * v01; } // centre = unity, max +12 dB
 

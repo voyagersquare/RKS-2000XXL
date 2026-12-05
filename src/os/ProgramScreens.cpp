@@ -1,6 +1,8 @@
 #include "ProgramScreens.h"
 #include "Machine.h"
 #include "NameScreen.h"
+#include "TrimScreens.h"
+#include "engine/SoundEdit.h"
 
 namespace rks
 {
@@ -286,6 +288,13 @@ void ProgramAssignScreen::onOpenWindow()
         case 0: machine.openWindow (std::make_unique<ProgramWindowScreen> (machine)); break;
         case 1: case 2: machine.openWindow (std::make_unique<AssignmentViewScreen> (machine)); break;
         case 3: machine.openWindow (std::make_unique<InitPadAssignScreen> (machine)); break;
+        case 5: // Snd: the Sound window of the sound
+            if (params().sampleIndex >= 0)
+            {
+                TrimScreenBase::state.sound = params().sampleIndex;
+                machine.openWindow (std::make_unique<SoundWindowScreen> (machine));
+            }
+            break;
         default: break;
     }
 }
@@ -752,6 +761,19 @@ NoteParamWindow::NoteParamWindow (Machine& m, Kind k)
         case Kind::pitch:
             fields.push_back (param ("Tune:", 16, 22, 4, &NoteParams::tune, -120, 120));
             fields.push_back (param ("Velo>>Pitch:", 106, 22, 4, &NoteParams::veloPitch, -120, 120));
+            {
+                // tempo of a beat loop sound after the sound tune and this note's tune
+                Field t;
+                t.label = "Prog tempo:"; t.x = 16; t.y = 34; t.width = 5; t.selectable = false;
+                t.text = [this, &s]
+                {
+                    auto snd = s.getSound (params().sampleIndex);
+                    if (snd == nullptr) return juce::String ("  ---");
+                    const double tempo = soundedit::sampleTempo (*snd) * std::pow (2.0, (snd->tune + params().tune) / 120.0);
+                    return tempo > 0.0 && tempo < 1000.0 ? juce::String (tempo, 1).paddedLeft (' ', 5) : juce::String ("  ---");
+                };
+                fields.push_back (t);
+            }
             velo();
             break;
         case Kind::mute:

@@ -74,6 +74,8 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
         e->setAttribute ("loopTo", s->loopTo);
         e->setAttribute ("loop", s->loop);
         e->setAttribute ("tune", s->tune);
+        e->setAttribute ("level", s->level);
+        e->setAttribute ("beats", s->beats);
         if (withAudioInfo)
             e->setAttribute ("frames", s->numFrames());
     }
@@ -295,6 +297,8 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
             s.loopTo = juce::jlimit (0, n - 1, e->getIntAttribute ("loopTo", 0));
             s.loop = getBool (*e, "loop", false);
             s.tune = e->getIntAttribute ("tune", 0);
+            s.level = juce::jlimit (0, 200, e->getIntAttribute ("level", 100));
+            s.beats = juce::jlimit (1, 32, e->getIntAttribute ("beats", 4));
             sounds.push_back (std::move (s));
         }
 

@@ -77,7 +77,7 @@ void Voice::start (const StartInfo& info, uint64_t startOrder)
 
     // level: mixer level, velocity sensitivity and equal-power pan
     const float velGain = 1.0f - (info.velToLevel / 100.0f) * (1.0f - vel01);
-    const float lvl = (info.level / 100.0f) * velGain;
+    const float lvl = (info.level / 100.0f) * velGain * (s.level / 100.0f);
     const float p = (info.pan + 50) / 100.0f; // 0..1
     gainL = lvl * std::cos (p * juce::MathConstants<float>::halfPi);
     gainR = lvl * std::sin (p * juce::MathConstants<float>::halfPi);

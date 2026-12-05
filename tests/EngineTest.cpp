@@ -4,6 +4,7 @@
 
 #include "engine/Recorder.h"
 #include "os/Project.h"
+#include "engine/SoundEdit.h"
 
 #include <iostream>
 
@@ -209,6 +210,76 @@ void testPrograms()
     CHECK (s.lastVelocity == 100);
 }
 
+void testSoundEdit()
+{
+    namespace se = soundedit;
+    auto s = sine (1000, 2, 44100.0);
+    s.start = 100;
+    s.end = 900;
+
+    auto d = se::discard (s, 100, 900);
+    CHECK (d.numFrames() == 800);
+    CHECK (d.start == 0 && d.end == 800);
+    CHECK (std::abs (d.data.getSample (0, 0) - s.data.getSample (0, 100)) < 1.0e-6f);
+
+    auto del = se::deleteSection (s, 200, 300);
+    CHECK (del.numFrames() == 900);
+    CHECK (std::abs (del.data.getSample (1, 200) - s.data.getSample (1, 300)) < 1.0e-6f);
+    CHECK (del.end == 800);
+
+    auto sil = se::silence (s, 10, 20);
+    CHECK (sil.data.getSample (0, 15) == 0.0f && sil.data.getSample (0, 25) != 0.0f);
+
+    auto rev = se::reverse (s, 0, 1000);
+    CHECK (std::abs (rev.data.getSample (0, 0) - s.data.getSample (0, 999)) < 1.0e-6f);
+
+    auto ins = se::insert (s, sine (50, 1, 44100.0), 500);
+    CHECK (ins.numFrames() == 1050);
+    CHECK (ins.isStereo());
+
+    auto ts = se::timeStretch (sine (44100, 1, 44100.0), 150.0, 0, 0, 0);
+    CHECK (std::abs (ts.numFrames() - 66150) <= 1);
+    CHECK (ts.data.getMagnitude (0, 20000, 1000) > 0.3f); // still a signal, not silence
+
+    auto rs = se::resample (s, 22050.0, 2, 16);
+    CHECK (std::abs (rs.numFrames() - 500) <= 1);
+    CHECK (rs.sampleRate == 22050.0);
+
+    auto [l, r] = se::stereoToMono (s);
+    CHECK (! l.isStereo() && ! r.isStereo() && l.numFrames() == 1000);
+    auto st = se::monoToStereo (l, sine (400, 1, 44100.0));
+    CHECK (st.isStereo() && st.numFrames() == 1000 && st.data.getSample (1, 500) == 0.0f);
+
+    auto zones = se::equalZones (s, 4);
+    CHECK (zones.size() == 4 && zones[0].first == 100 && zones[3].second == 900 && zones[1].first == 300);
+    auto slices = se::slice (s, zones, 10);
+    CHECK (slices.size() == 4 && slices[0].numFrames() == 210 && slices[3].numFrames() == 200);
+
+    s.beats = 4;
+    s.loop = false;
+    CHECK (std::abs (se::sampleTempo (s) - 60.0 * 4 * 44100.0 / 800) < 1.0e-6);
+
+    // settings changes share the audio
+    auto p = std::make_shared<const Sample> (sine (1000, 1, 44100.0));
+    auto c = withNewSettings (p);
+    c->start = 50;
+    CHECK (c->data.getReadPointer (0) == p->data.getReadPointer (0));
+    p.reset();
+    CHECK (std::abs (c->data.getSample (0, 10) - 0.5f * (float) std::sin (10 * 0.05)) < 1.0e-6f); // still alive
+
+    Sampler smp;
+    smp.addSound (sine (100, 1, 44100.0));
+    smp.addSound (sine (200, 1, 44100.0));
+    smp.getProgram (0).forNote (40)->sampleIndex = 1;
+    smp.getProgram (0).forNote (41)->sampleIndex = 0;
+    smp.editSound (1, [] (Sample& x) { x.start = 20; x.name = "Novi"; });
+    CHECK (smp.getSound (1)->start == 20 && smp.getSound (1)->name == "Novi");
+    smp.deleteSound (0);
+    CHECK (smp.getNumSounds() == 1);
+    CHECK (smp.getProgram (0).forNote (40)->sampleIndex == 0);
+    CHECK (smp.getProgram (0).forNote (41)->sampleIndex == -1);
+}
+
 void testRecorder()
 {
     constexpr double sr = 48000.0;
@@ -281,6 +352,7 @@ int main()
 {
     testProject();
     testPrograms();
+    testSoundEdit();
     testRecorder();
     if (failures == 0)
         std::cout << "All engine tests passed\n";

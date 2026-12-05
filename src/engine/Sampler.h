@@ -4,6 +4,7 @@
 #include "Voice.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -31,6 +32,11 @@ public:
     int addSound (Sample s);                         // returns index or -1 when memory is full
     SamplePtr getSound (int index) const;
     int getNumSounds() const;
+    void setSound (int index, SamplePtr s);          // replaces a sound (edits make new sounds)
+    // change a sound's settings (name, start, end, loop, tune, level, beats); the audio is shared
+    void editSound (int index, const std::function<void (Sample&)>& edit);
+    void deleteSound (int index);                    // programs' notes playing it become OFF
+    void deleteAllSounds();
     Program& getProgram (int index) { return *programs[(size_t) juce::jlimit (0, maxPrograms - 1, index)]; }
     int getNumPrograms() const { return numPrograms.load(); }
     int addProgram (const juce::String& name);       // -1 when all 24 are used

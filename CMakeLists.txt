@@ -36,7 +36,7 @@ target_sources(RKS2000XXL PRIVATE
     src/engine/Sampler.cpp
     src/engine/Voice.cpp
     src/engine/DefaultKit.cpp
-    src/engine/Transport.cpp
+    src/engine/Sequencer.cpp
     src/lcd/LcdScreen.cpp
     src/os/Machine.cpp
     src/os/MainScreen.cpp
@@ -69,3 +69,10 @@ target_link_libraries(RKS2000XXL
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# ------------------------------------------------------------------ tests
+juce_add_console_app(RKSTests PRODUCT_NAME "RKSTests")
+target_sources(RKSTests PRIVATE tests/SequencerTest.cpp src/engine/Sequencer.cpp)
+target_include_directories(RKSTests PRIVATE src)
+target_compile_definitions(RKSTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(RKSTests PRIVATE juce::juce_audio_basics PUBLIC juce::juce_recommended_config_flags)

@@ -32,6 +32,10 @@ kliknite *More info* → *Run anyway*.
 | MAIN SCREEN | klik | Esc |
 | OPEN WINDOW | klik | Tab |
 | F1–F6 | klik | F1–F6 |
+| REC / OVERDUB | klik | F9 / F10 |
+| UNDO SEQ | klik | F11 |
+| NOTE REPEAT (TAP TEMPO) | držite tipku mišem | držite `N` |
+| ERASE | klik (uključi/isključi tijekom reprodukcije) | držite Delete ili Backspace |
 | Potenciometri, klizač | povlačenje gore/dolje, kotačić miša | |
 
 - **SHIFT + numerička tipka** otvara modove (1 SONG, 2 MISC, 3 LOAD, 4 SAMPLE, 5 TRIM,
@@ -40,7 +44,18 @@ kliknite *More info* → *Run anyway*.
 - **Povucite WAV/AIFF datoteke** mišem na pad da ih dodijelite. Više datoteka popunjava i sljedeće padove.
 - Svaki spojeni MIDI kontroler automatski svira padove (kanal 1, note 35–98).
 
-## Što radi (verzija 0.1)
+## Snimanje
+
+1. Na glavnom ekranu odaberite **Bars:** (duljinu sekvence) i po želji **Count: ON** (metronom i jedan takt odbrojavanja).
+2. Kliknite **REC** (LED treperi), zatim **PLAY START**. Na originalu se REC drži dok se pritišće PLAY; ovdje je dovoljno kliknuti jedno pa drugo.
+3. Svirajte padove. Note se poravnavaju prema **Timing:** (npr. 1/16).
+4. Kad je **Loop: ON**, REC se nakon prvog prolaza sam prebacuje u **OVERDUB**, pa možete dodavati nove zvukove.
+5. **STOP** zaustavlja snimanje. **UNDO SEQ** (LED svijetli) vraća stanje prije zadnjeg snimanja; ponovni pritisak vraća snimku.
+6. **OVERDUB** + **PLAY** dodaje note bez brisanja postojećih. **REC** briše stare note na tracku dok prelazi preko njih.
+7. Brisanje dok svira: uključite **ERASE** (ili držite Delete) i držite pad čije note želite obrisati.
+8. **NOTE REPEAT**: tijekom reprodukcije držite TAP TEMPO (ili `N`) i pad; nota se ponavlja prema Timing vrijednosti.
+
+## Što radi
 
 - 3D ploča izrađena u Blenderu, sa sjenama; tipke, LED diode, potenciometri, DATA kotačić i klizač rade.
 - LCD 248×60 s pikselnim fontom; glavni ekran (MAIN SCREEN) s poljima prema priručniku:
@@ -50,7 +65,11 @@ kliknite *More info* → *Run anyway*.
   attack/decay ovojnice (Dcy md END/START), POLY/MONO/NOTE OFF, mute grupe, panorama.
 - Zadana dodjela nota padovima kao na originalu (A01 = 37, A02 = 36, A03 = 42 …).
 - Ugrađeni sintetizirani drum kit na banci A, pa padovi sviraju odmah.
-- FULL LEVEL, 16 LEVELS (brzina udarca), PAD BANK A–D, TAP TEMPO, sat sekvencera i metronom (Count).
+- FULL LEVEL, 16 LEVELS (brzina udarca), PAD BANK A–D, TAP TEMPO.
+- **Sekvencer (v0.2):** 99 sekvenci × 64 tracka, 96 PPQ, REC/OVERDUB, timing correct, count-in,
+  automatski OVERDUB u petlji, produživanje taktova pri snimanju bez petlje, NOTE REPEAT,
+  ERASE u stvarnom vremenu, UNDO SEQ, STEP < > (SHIFT = prethodni/sljedeći događaj), BAR << >> (SHIFT = početak/kraj),
+  Velo% i ON:YES/NO po tracku, S:DRUM1–4 po tracku.
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

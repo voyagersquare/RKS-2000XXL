@@ -12,16 +12,16 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
 
     // ---- line 1
     fields.push_back ({ "Sq:", 1, 0, 16,
-        [&M] { auto& s = M.seq(); return two (M.currentSeq + 1) + "-" + (s.used ? s.name : juce::String ("(Unused)")); },
-        [&M] (int d) { M.selectSequence (juce::jlimit (0, 98, M.currentSeq + d)); },
+        [&M] { auto& s = M.seq(); return two (M.sequencer.currentSeq + 1) + "-" + (s.used ? s.name : juce::String ("(Unused)")); },
+        [&M] (int d) { M.selectSequence (juce::jlimit (0, 98, M.sequencer.currentSeq + d)); },
         [&M] (int v) { M.selectSequence (juce::jlimit (1, 99, v) - 1); } });
 
     fields.push_back ({ "Now:", 168, 0, 9,
-        [&M] { return M.transport.positionString(); },
+        [&M] { return M.sequencer.positionString(); },
         [&M] (int d) {
-            const auto bar = M.transport.ticksPerBar();
-            auto t = (M.transport.getTick() / bar + d) * bar;
-            M.transport.setTick (juce::jlimit<int64_t> (0, M.transport.lengthTicks() - 1, t));
+            const auto bar = M.seq().ticksPerBar();
+            auto t = (M.sequencer.getTick() / bar + d) * bar;
+            M.sequencer.locate (juce::jlimit<int64_t> (0, M.seq().lengthTicks(), t));
         },
         {} });
 
@@ -32,13 +32,13 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
         [&M] (int v) { M.setTempo (v / 10.0); } });
 
     fields.push_back ({ "", 46, 10, 5,
-        [&M] { return juce::String (M.masterTempo ? "(MAS)" : "(SEQ)"); },
-        [&M] (int) { M.masterTempo = ! M.masterTempo; M.syncTransport(); },
+        [&M] { return juce::String (M.sequencer.masterTempo ? "(MAS)" : "(SEQ)"); },
+        [&M] (int) { M.sequencer.masterTempo = ! M.sequencer.masterTempo; },
         {} });
 
     fields.push_back ({ "Timing:", 96, 10, 7,
-        [&M] { return Machine::timingNames[M.timingIndex]; },
-        [&M] (int d) { M.timingIndex = juce::jlimit (0, Machine::timingNames.size() - 1, M.timingIndex + d); },
+        [&M] { return Sequencer::timingNames[M.sequencer.timingIndex]; },
+        [&M] (int d) { M.sequencer.timingIndex = juce::jlimit (0, Sequencer::timingNames.size() - 1, M.sequencer.timingIndex + d); },
         {} });
 
     fields.push_back ({ "Tsig:", 186, 10, 5,
@@ -46,31 +46,31 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
         [&M] (int d) {
             // TODO: the real unit opens the "Change Tsig" window (per bar); here it changes the whole sequence
             M.seq().tsigNum = juce::jlimit (1, 32, M.seq().tsigNum + d);
-            M.syncTransport();
+           
         },
         {} });
 
     // ---- line 3
     fields.push_back ({ "Count:", 4, 20, 3,
-        [&M] { return juce::String (M.transport.count ? " ON" : "OFF"); },
-        [&M] (int d) { M.transport.count = d > 0; },
+        [&M] { return juce::String (M.sequencer.count ? " ON" : "OFF"); },
+        [&M] (int d) { M.sequencer.count = d > 0; },
         {} });
 
     fields.push_back ({ "Loop:", 118, 20, 3,
         [&M] { return juce::String (M.seq().loop ? " ON" : "OFF"); },
-        [&M] (int d) { M.seq().loop = d > 0; M.syncTransport(); },
+        [&M] (int d) { M.seq().loop = d > 0; },
         {} });
 
     fields.push_back ({ "Bars:", 186, 20, 3,
         [&M] { return juce::String (M.seq().bars).paddedLeft (' ', 3); },
-        [&M] (int d) { M.seq().bars = juce::jlimit (1, 999, M.seq().bars + d); M.syncTransport(); },
-        [&M] (int v) { M.seq().bars = juce::jlimit (1, 999, v); M.syncTransport(); } });
+        [&M] (int d) { M.seq().bars = juce::jlimit (1, 999, M.seq().bars + d); },
+        [&M] (int v) { M.seq().bars = juce::jlimit (1, 999, v); } });
 
     // ---- line 4
     fields.push_back ({ "Tr:", 2, 30, 16,
-        [&M] { auto& t = M.track(); return two (M.currentTrack + 1) + "-" + (t.used ? t.name : juce::String ("(Unused)")); },
-        [&M] (int d) { M.currentTrack = juce::jlimit (0, 63, M.currentTrack + d); },
-        [&M] (int v) { M.currentTrack = juce::jlimit (1, 64, v) - 1; } });
+        [&M] { auto& t = M.track(); return two (M.sequencer.currentTrack + 1) + "-" + (t.used ? t.name : juce::String ("(Unused)")); },
+        [&M] (int d) { M.sequencer.currentTrack = juce::jlimit (0, 63, M.sequencer.currentTrack + d); },
+        [&M] (int v) { M.sequencer.currentTrack = juce::jlimit (1, 64, v) - 1; } });
 
     fields.push_back ({ "ON:", 137, 30, 3,
         [&M] { return juce::String (M.track().on ? "YES" : " NO"); },
@@ -133,8 +133,8 @@ void MainScreen::onFunction (int f)
 {
     switch (f)
     {
-        case 5: machine.currentTrack = juce::jmax (0, machine.currentTrack - 1); break;
-        case 6: machine.currentTrack = juce::jmin (63, machine.currentTrack + 1); break;
+        case 5: machine.sequencer.currentTrack = juce::jmax (0, machine.sequencer.currentTrack - 1); break;
+        case 6: machine.sequencer.currentTrack = juce::jmin (63, machine.sequencer.currentTrack + 1); break;
         case 1: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "STEP EDIT")); return;
         case 2: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "EDIT SEQUENCE")); return;
         case 3: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "TRACK MUTE")); return;

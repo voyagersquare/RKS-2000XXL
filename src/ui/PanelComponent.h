@@ -68,7 +68,8 @@ private:
     float sliderValue = 0.5f;     // 0 (bottom) .. 1 (top)
     std::map<int, bool> padKeysDown;
     bool shiftKeyDown = false;
-    bool lastPlaying = false;
+    std::vector<bool> lastLeds;
+    bool repeatKeyDown = false, eraseKeyDown = false;
 };
 
 } // namespace rks

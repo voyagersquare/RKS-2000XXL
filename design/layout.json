@@ -2,113 +2,789 @@
   "_comment": "Panel layout in reference pixels (the reference photo of the original panel is 1458 x 1111; it is kept out of git in reference/private/). x,y = centre of control. Used by design/blender/build_panel.py and by the app (embedded as BinaryData).",
   "width": 1458,
   "height": 1111,
-  "body": { "topPanelBottom": 1040 },
+  "body": {
+    "topPanelBottom": 1040
+  },
   "lcd": {
-    "bezel": [30, 18, 785, 295],
-    "glass": [97, 78, 711, 249],
-    "active": [121, 97, 679, 232],
+    "bezel": [
+      30,
+      18,
+      785,
+      295
+    ],
+    "glass": [
+      97,
+      78,
+      711,
+      249
+    ],
+    "active": [
+      121,
+      97,
+      679,
+      232
+    ],
     "dotsX": 248,
     "dotsY": 60
   },
   "panels": [
-    { "id": "rightTop", "rect": [808, 165, 1438, 370], "color": "panelGray" },
-    { "id": "rightPads", "rect": [808, 385, 1438, 985], "color": "panelGray" },
-    { "id": "levelBox", "rect": [842, 196, 1030, 284], "color": "labelWhite" },
-    { "id": "seqBox", "rect": [842, 290, 1030, 350], "color": "labelWhite" },
-    { "id": "shiftBox", "rect": [78, 545, 144, 590], "color": "panelGray" }
+    {
+      "id": "rightTop",
+      "rect": [
+        808,
+        165,
+        1438,
+        370
+      ],
+      "color": "panelGray"
+    },
+    {
+      "id": "rightPads",
+      "rect": [
+        808,
+        385,
+        1438,
+        985
+      ],
+      "color": "panelGray"
+    },
+    {
+      "id": "levelBox",
+      "rect": [
+        842,
+        196,
+        1030,
+        284
+      ],
+      "color": "labelWhite"
+    },
+    {
+      "id": "seqBox",
+      "rect": [
+        842,
+        290,
+        1030,
+        350
+      ],
+      "color": "labelWhite"
+    },
+    {
+      "id": "shiftBox",
+      "rect": [
+        78,
+        545,
+        144,
+        590
+      ],
+      "color": "panelGray"
+    }
   ],
   "frames": [
-    { "id": "noteVarFrame", "rect": [48, 628, 178, 992] }
+    {
+      "id": "noteVarFrame",
+      "rect": [
+        48,
+        628,
+        178,
+        992
+      ]
+    }
   ],
   "lines": [
-    [1052, 299, 1385, 299],
-    [850, 400, 1400, 400],
-    [228, 828, 632, 828]
+    [
+      1052,
+      299,
+      1172,
+      299
+    ],
+    [
+      1266,
+      299,
+      1385,
+      299
+    ],
+    [
+      850,
+      400,
+      1080,
+      400
+    ],
+    [
+      1170,
+      400,
+      1400,
+      400
+    ],
+    [
+      228,
+      828,
+      388,
+      828
+    ],
+    [
+      472,
+      828,
+      632,
+      828
+    ]
   ],
   "buttons": [
-    { "id": "F1", "x": 171, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F1" },
-    { "id": "F2", "x": 263, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F2" },
-    { "id": "F3", "x": 356, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F3" },
-    { "id": "F4", "x": 449, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F4" },
-    { "id": "F5", "x": 542, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F5" },
-    { "id": "F6", "x": 633, "y": 345, "w": 44, "h": 21, "color": "cream", "label": "", "tag": "F6" },
-
-    { "id": "MAIN_SCREEN", "x": 444, "y": 401, "w": 50, "h": 24, "color": "cream", "label": "MAIN SCREEN" },
-    { "id": "OPEN_WINDOW", "x": 588, "y": 401, "w": 50, "h": 24, "color": "orange", "label": "OPEN WINDOW" },
-
-    { "id": "NUM7", "x": 110, "y": 409, "w": 42, "h": 20, "color": "blue", "label": "7", "sub": "MIXER" },
-    { "id": "NUM8", "x": 202, "y": 409, "w": 42, "h": 20, "color": "blue", "label": "8", "sub": "OTHER" },
-    { "id": "NUM9", "x": 294, "y": 409, "w": 42, "h": 20, "color": "blue", "label": "9", "sub": "MIDI/SYNC" },
-    { "id": "NUM4", "x": 110, "y": 463, "w": 42, "h": 20, "color": "blue", "label": "4", "sub": "SAMPLE" },
-    { "id": "NUM5", "x": 202, "y": 463, "w": 42, "h": 20, "color": "blue", "label": "5", "sub": "TRIM" },
-    { "id": "NUM6", "x": 294, "y": 463, "w": 42, "h": 20, "color": "blue", "label": "6", "sub": "PROGRAM" },
-    { "id": "NUM1", "x": 110, "y": 517, "w": 42, "h": 20, "color": "blue", "label": "1", "sub": "SONG" },
-    { "id": "NUM2", "x": 202, "y": 517, "w": 42, "h": 20, "color": "blue", "label": "2", "sub": "MISC." },
-    { "id": "NUM3", "x": 294, "y": 517, "w": 42, "h": 20, "color": "blue", "label": "3", "sub": "LOAD" },
-    { "id": "SHIFT", "x": 110, "y": 571, "w": 42, "h": 20, "color": "cream", "label": "SHIFT" },
-    { "id": "NUM0", "x": 202, "y": 571, "w": 42, "h": 20, "color": "blue", "label": "0", "sub": "" },
-    { "id": "ENTER", "x": 294, "y": 571, "w": 42, "h": 20, "color": "cream", "label": "ENTER", "sub": "SAVE" },
-
-    { "id": "AFTER", "x": 112, "y": 691, "w": 52, "h": 27, "color": "cream", "label": "AFTER", "sub": "ASSIGN", "led": [112, 665] },
-    { "id": "TAP_TEMPO", "x": 296, "y": 689, "w": 62, "h": 46, "color": "cream", "label": "TAP TEMPO\nNOTE REPEAT" },
-    { "id": "UNDO_SEQ", "x": 251, "y": 788, "w": 52, "h": 27, "color": "cream", "label": "UNDO SEQ", "led": [251, 762] },
-    { "id": "ERASE", "x": 341, "y": 788, "w": 52, "h": 27, "color": "cream", "label": "ERASE" },
-
-    { "id": "STEP_LEFT", "x": 252, "y": 866, "w": 52, "h": 27, "color": "cream", "label": "<", "sub": "|<" },
-    { "id": "STEP_RIGHT", "x": 341, "y": 866, "w": 52, "h": 27, "color": "cream", "label": ">", "sub": ">|" },
-    { "id": "GO_TO", "x": 430, "y": 866, "w": 52, "h": 27, "color": "cream", "label": "GO TO" },
-    { "id": "BAR_LEFT", "x": 519, "y": 862, "w": 52, "h": 27, "color": "cream", "label": "<<", "sub": "START" },
-    { "id": "BAR_RIGHT", "x": 607, "y": 862, "w": 52, "h": 27, "color": "cream", "label": ">>", "sub": "END" },
-
-    { "id": "REC", "x": 252, "y": 969, "w": 62, "h": 46, "color": "red", "label": "REC", "led": [238, 927] },
-    { "id": "OVERDUB", "x": 341, "y": 969, "w": 62, "h": 46, "color": "red", "label": "OVER\nDUB", "led": [327, 927] },
-    { "id": "STOP", "x": 430, "y": 966, "w": 62, "h": 46, "color": "cream", "label": "STOP" },
-    { "id": "PLAY", "x": 519, "y": 966, "w": 62, "h": 46, "color": "cream", "label": "PLAY", "led": [505, 923] },
-    { "id": "PLAY_START", "x": 607, "y": 966, "w": 62, "h": 46, "color": "cream", "label": "PLAY\nSTART" },
-
-    { "id": "FULL_LEVEL", "x": 889, "y": 255, "w": 50, "h": 24, "color": "cream", "label": "FULL LEVEL", "sub": "A/a", "led": [889, 230] },
-    { "id": "16_LEVELS", "x": 982, "y": 255, "w": 50, "h": 24, "color": "cream", "label": "16 LEVELS", "sub": "SPACE", "led": [982, 230] },
-    { "id": "NEXT_SEQ", "x": 889, "y": 348, "w": 50, "h": 24, "color": "cream", "label": "NEXT SEQ", "led": [889, 323] },
-    { "id": "TRACK_MUTE", "x": 982, "y": 348, "w": 50, "h": 24, "color": "cream", "label": "TRACK MUTE", "led": [982, 323] },
-    { "id": "BANK_A", "x": 1077, "y": 347, "w": 50, "h": 24, "color": "cream", "label": "A", "led": [1077, 322] },
-    { "id": "BANK_B", "x": 1171, "y": 347, "w": 50, "h": 24, "color": "cream", "label": "B", "led": [1171, 322] },
-    { "id": "BANK_C", "x": 1265, "y": 347, "w": 50, "h": 24, "color": "cream", "label": "C", "led": [1265, 322] },
-    { "id": "BANK_D", "x": 1359, "y": 347, "w": 50, "h": 24, "color": "cream", "label": "D", "led": [1359, 322] },
-
-    { "id": "CURSOR_UP", "x": 518, "y": 716, "w": 56, "h": 34, "color": "cream", "label": "", "shape": "cursor" },
-    { "id": "CURSOR_DOWN", "x": 518, "y": 766, "w": 56, "h": 34, "color": "cream", "label": "", "shape": "cursor" },
-    { "id": "CURSOR_LEFT", "x": 473, "y": 741, "w": 30, "h": 84, "color": "cream", "label": "", "shape": "cursor" },
-    { "id": "CURSOR_RIGHT", "x": 563, "y": 741, "w": 30, "h": 84, "color": "cream", "label": "", "shape": "cursor" }
+    {
+      "id": "F1",
+      "x": 171,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F1"
+    },
+    {
+      "id": "F2",
+      "x": 263,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F2"
+    },
+    {
+      "id": "F3",
+      "x": 356,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F3"
+    },
+    {
+      "id": "F4",
+      "x": 449,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F4"
+    },
+    {
+      "id": "F5",
+      "x": 542,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F5"
+    },
+    {
+      "id": "F6",
+      "x": 633,
+      "y": 345,
+      "w": 44,
+      "h": 21,
+      "color": "cream",
+      "label": "",
+      "tag": "F6"
+    },
+    {
+      "id": "MAIN_SCREEN",
+      "x": 444,
+      "y": 401,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "MAIN SCREEN"
+    },
+    {
+      "id": "OPEN_WINDOW",
+      "x": 588,
+      "y": 401,
+      "w": 50,
+      "h": 24,
+      "color": "orange",
+      "label": "OPEN WINDOW"
+    },
+    {
+      "id": "NUM7",
+      "x": 110,
+      "y": 409,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "7",
+      "sub": "MIXER"
+    },
+    {
+      "id": "NUM8",
+      "x": 202,
+      "y": 409,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "8",
+      "sub": "OTHER"
+    },
+    {
+      "id": "NUM9",
+      "x": 294,
+      "y": 409,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "9",
+      "sub": "MIDI/SYNC"
+    },
+    {
+      "id": "NUM4",
+      "x": 110,
+      "y": 463,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "4",
+      "sub": "SAMPLE"
+    },
+    {
+      "id": "NUM5",
+      "x": 202,
+      "y": 463,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "5",
+      "sub": "TRIM"
+    },
+    {
+      "id": "NUM6",
+      "x": 294,
+      "y": 463,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "6",
+      "sub": "PROGRAM"
+    },
+    {
+      "id": "NUM1",
+      "x": 110,
+      "y": 517,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "1",
+      "sub": "SONG"
+    },
+    {
+      "id": "NUM2",
+      "x": 202,
+      "y": 517,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "2",
+      "sub": "MISC."
+    },
+    {
+      "id": "NUM3",
+      "x": 294,
+      "y": 517,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "3",
+      "sub": "LOAD"
+    },
+    {
+      "id": "SHIFT",
+      "x": 110,
+      "y": 571,
+      "w": 42,
+      "h": 20,
+      "color": "cream",
+      "label": "SHIFT"
+    },
+    {
+      "id": "NUM0",
+      "x": 202,
+      "y": 571,
+      "w": 42,
+      "h": 20,
+      "color": "blue",
+      "label": "0",
+      "sub": ""
+    },
+    {
+      "id": "ENTER",
+      "x": 294,
+      "y": 571,
+      "w": 42,
+      "h": 20,
+      "color": "cream",
+      "label": "ENTER",
+      "sub": "SAVE"
+    },
+    {
+      "id": "AFTER",
+      "x": 112,
+      "y": 691,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "AFTER",
+      "sub": "ASSIGN",
+      "led": [
+        112,
+        665
+      ]
+    },
+    {
+      "id": "TAP_TEMPO",
+      "x": 296,
+      "y": 689,
+      "w": 62,
+      "h": 46,
+      "color": "cream",
+      "label": "TAP TEMPO\nNOTE REPEAT"
+    },
+    {
+      "id": "UNDO_SEQ",
+      "x": 251,
+      "y": 788,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "UNDO SEQ",
+      "led": [
+        251,
+        762
+      ]
+    },
+    {
+      "id": "ERASE",
+      "x": 341,
+      "y": 788,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "ERASE"
+    },
+    {
+      "id": "STEP_LEFT",
+      "x": 252,
+      "y": 866,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "<",
+      "sub": "|<"
+    },
+    {
+      "id": "STEP_RIGHT",
+      "x": 341,
+      "y": 866,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": ">",
+      "sub": ">|"
+    },
+    {
+      "id": "GO_TO",
+      "x": 430,
+      "y": 866,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "GO TO"
+    },
+    {
+      "id": "BAR_LEFT",
+      "x": 519,
+      "y": 862,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": "<<",
+      "sub": "START"
+    },
+    {
+      "id": "BAR_RIGHT",
+      "x": 607,
+      "y": 862,
+      "w": 52,
+      "h": 27,
+      "color": "cream",
+      "label": ">>",
+      "sub": "END"
+    },
+    {
+      "id": "REC",
+      "x": 252,
+      "y": 969,
+      "w": 62,
+      "h": 46,
+      "color": "red",
+      "label": "REC",
+      "led": [
+        238,
+        927
+      ]
+    },
+    {
+      "id": "OVERDUB",
+      "x": 341,
+      "y": 969,
+      "w": 62,
+      "h": 46,
+      "color": "red",
+      "label": "OVER\nDUB",
+      "led": [
+        327,
+        927
+      ]
+    },
+    {
+      "id": "STOP",
+      "x": 430,
+      "y": 966,
+      "w": 62,
+      "h": 46,
+      "color": "cream",
+      "label": "STOP"
+    },
+    {
+      "id": "PLAY",
+      "x": 519,
+      "y": 966,
+      "w": 62,
+      "h": 46,
+      "color": "cream",
+      "label": "PLAY",
+      "led": [
+        505,
+        923
+      ]
+    },
+    {
+      "id": "PLAY_START",
+      "x": 607,
+      "y": 966,
+      "w": 62,
+      "h": 46,
+      "color": "cream",
+      "label": "PLAY\nSTART"
+    },
+    {
+      "id": "FULL_LEVEL",
+      "x": 889,
+      "y": 255,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "FULL LEVEL",
+      "sub": "A/a",
+      "led": [
+        889,
+        230
+      ]
+    },
+    {
+      "id": "16_LEVELS",
+      "x": 982,
+      "y": 255,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "16 LEVELS",
+      "sub": "SPACE",
+      "led": [
+        982,
+        230
+      ]
+    },
+    {
+      "id": "NEXT_SEQ",
+      "x": 889,
+      "y": 348,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "NEXT SEQ",
+      "led": [
+        889,
+        323
+      ]
+    },
+    {
+      "id": "TRACK_MUTE",
+      "x": 982,
+      "y": 348,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "TRACK MUTE",
+      "led": [
+        982,
+        323
+      ]
+    },
+    {
+      "id": "BANK_A",
+      "x": 1077,
+      "y": 347,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "A",
+      "led": [
+        1077,
+        322
+      ]
+    },
+    {
+      "id": "BANK_B",
+      "x": 1171,
+      "y": 347,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "B",
+      "led": [
+        1171,
+        322
+      ]
+    },
+    {
+      "id": "BANK_C",
+      "x": 1265,
+      "y": 347,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "C",
+      "led": [
+        1265,
+        322
+      ]
+    },
+    {
+      "id": "BANK_D",
+      "x": 1359,
+      "y": 347,
+      "w": 50,
+      "h": 24,
+      "color": "cream",
+      "label": "D",
+      "led": [
+        1359,
+        322
+      ]
+    },
+    {
+      "id": "CURSOR_UP",
+      "x": 518,
+      "y": 716,
+      "w": 56,
+      "h": 34,
+      "color": "cream",
+      "label": "",
+      "shape": "cursor"
+    },
+    {
+      "id": "CURSOR_DOWN",
+      "x": 518,
+      "y": 766,
+      "w": 56,
+      "h": 34,
+      "color": "cream",
+      "label": "",
+      "shape": "cursor"
+    },
+    {
+      "id": "CURSOR_LEFT",
+      "x": 473,
+      "y": 741,
+      "w": 30,
+      "h": 84,
+      "color": "cream",
+      "label": "",
+      "shape": "cursor"
+    },
+    {
+      "id": "CURSOR_RIGHT",
+      "x": 563,
+      "y": 741,
+      "w": 30,
+      "h": 84,
+      "color": "cream",
+      "label": "",
+      "shape": "cursor"
+    }
   ],
   "pads": {
-    "cols": [920, 1057, 1194, 1331],
-    "rows": [483, 619, 755, 892],
-    "size": [114, 112],
+    "cols": [
+      920,
+      1057,
+      1194,
+      1331
+    ],
+    "rows": [
+      483,
+      619,
+      755,
+      892
+    ],
+    "size": [
+      114,
+      112
+    ],
     "_order": "rows top->bottom: pads 13-16, 9-12, 5-8, 1-4"
   },
   "knobs": [
-    { "id": "REC_GAIN", "x": 1170, "y": 229, "r": 36, "cap": "orange", "label": "REC GAIN" },
-    { "id": "MAIN_VOLUME", "x": 1312, "y": 226, "r": 36, "cap": "white", "label": "MAIN VOLUME" }
+    {
+      "id": "REC_GAIN",
+      "x": 1170,
+      "y": 229,
+      "r": 36,
+      "cap": "orange",
+      "label": "REC GAIN"
+    },
+    {
+      "id": "MAIN_VOLUME",
+      "x": 1312,
+      "y": 226,
+      "r": 36,
+      "cap": "white",
+      "label": "MAIN VOLUME"
+    }
   ],
-  "wheel": { "id": "DATA", "x": 516, "y": 547, "r": 96, "label": "DATA" },
-  "slider": { "id": "NOTE_VARIATION", "x": 113, "trackTop": 768, "trackBottom": 965, "capW": 86, "capH": 30 },
+  "wheel": {
+    "id": "DATA",
+    "x": 516,
+    "y": 547,
+    "r": 96,
+    "label": "DATA"
+  },
+  "slider": {
+    "id": "NOTE_VARIATION",
+    "x": 113,
+    "trackTop": 768,
+    "trackBottom": 965,
+    "capW": 86,
+    "capH": 30
+  },
   "texts": [
-    { "t": "NOTE", "x": 113, "y": 621, "s": 10 },
-    { "t": "VARIATION", "x": 113, "y": 633, "s": 10 },
-    { "t": "DATA", "x": 516, "y": 437, "s": 11 },
-    { "t": "CURSOR", "x": 518, "y": 681, "s": 11 },
-    { "t": "LOCATE", "x": 430, "y": 825, "s": 11 },
-    { "t": "STEP", "x": 297, "y": 842, "s": 10 },
-    { "t": "BAR", "x": 563, "y": 838, "s": 10 },
-    { "t": "EVENT", "x": 297, "y": 890, "s": 8 },
-    { "t": "DIGIT", "x": 518, "y": 798, "s": 8 },
-    { "t": "PAD BANK", "x": 1219, "y": 298, "s": 10 },
-    { "t": "DRUMS", "x": 1125, "y": 399, "s": 11 },
-    { "t": "MIN", "x": 1141, "y": 273, "s": 6 },
-    { "t": "MAX", "x": 1203, "y": 273, "s": 6 },
-    { "t": "MIN", "x": 1283, "y": 271, "s": 6 },
-    { "t": "MAX", "x": 1345, "y": 271, "s": 6 }
+    {
+      "t": "NOTE",
+      "x": 113,
+      "y": 604,
+      "s": 10
+    },
+    {
+      "t": "VARIATION",
+      "x": 113,
+      "y": 619,
+      "s": 10
+    },
+    {
+      "t": "DATA",
+      "x": 516,
+      "y": 437,
+      "s": 11
+    },
+    {
+      "t": "CURSOR",
+      "x": 518,
+      "y": 681,
+      "s": 11
+    },
+    {
+      "t": "LOCATE",
+      "x": 430,
+      "y": 823,
+      "s": 11
+    },
+    {
+      "t": "STEP",
+      "x": 297,
+      "y": 842,
+      "s": 10
+    },
+    {
+      "t": "BAR",
+      "x": 563,
+      "y": 838,
+      "s": 10
+    },
+    {
+      "t": "EVENT",
+      "x": 297,
+      "y": 890,
+      "s": 5.5
+    },
+    {
+      "t": "DIGIT",
+      "x": 518,
+      "y": 798,
+      "s": 8
+    },
+    {
+      "t": "PAD BANK",
+      "x": 1219,
+      "y": 298,
+      "s": 10
+    },
+    {
+      "t": "DRUMS",
+      "x": 1125,
+      "y": 399,
+      "s": 11
+    },
+    {
+      "t": "MIN",
+      "x": 1141,
+      "y": 273,
+      "s": 6
+    },
+    {
+      "t": "MAX",
+      "x": 1203,
+      "y": 273,
+      "s": 6
+    },
+    {
+      "t": "MIN",
+      "x": 1283,
+      "y": 271,
+      "s": 6
+    },
+    {
+      "t": "MAX",
+      "x": 1345,
+      "y": 271,
+      "s": 6
+    }
   ],
-  "padLetters": ["AB","CD","EF","GH","IJ","KL","MN","OP","QR","ST","UV","WX","YZ","&#","-!","()"],
+  "padLetters": [
+    "AB",
+    "CD",
+    "EF",
+    "GH",
+    "IJ",
+    "KL",
+    "MN",
+    "OP",
+    "QR",
+    "ST",
+    "UV",
+    "WX",
+    "YZ",
+    "&#",
+    "-!",
+    "()"
+  ],
   "productName": "RKS-2000XXL"
 }

@@ -1,0 +1,375 @@
+#include "Sequencer.h"
+
+#include <cmath>
+
+namespace rks
+{
+
+const juce::StringArray Sequencer::timingNames { "OFF", "1/8", "1/8(3)", "1/16", "1/16(3)", "1/32", "1/32(3)" };
+
+int Sequencer::timingTicks (int index)
+{
+    static constexpr int ticks[] = { 1, 48, 32, 24, 16, 12, 8 };
+    return ticks[juce::jlimit (0, 6, index)];
+}
+
+Sequencer::Sequencer()
+{
+    for (int i = 0; i < (int) sequences.size(); ++i)
+    {
+        auto& sq = sequences[(size_t) i];
+        sq.name = "Sequence" + juce::String (i + 1).paddedLeft ('0', 2);
+        for (int k = 0; k < (int) sq.tracks.size(); ++k)
+            sq.tracks[(size_t) k].name = "Track-" + juce::String (k + 1).paddedLeft ('0', 2);
+    }
+    for (auto& h : heldPadNote) h = -1;
+    for (auto& v : heldPadVelocity) v = 100;
+    recStart.fill (-1);
+    offs.reserve (512);
+}
+
+void Sequencer::prepare (double sampleRate, int maxBlockSize)
+{
+    rate = sampleRate;
+    clickBuf.setSize (1, juce::jmax (maxBlockSize, 4096) * 2);
+    outBuf.ensureSize (8192);
+}
+
+// ------------------------------------------------------------------ transport
+void Sequencer::play (bool fromStart, RecMode mode)
+{
+    if (playing.load())
+    {
+        setRecMode (mode == RecMode::none ? getRecMode() : mode);
+        return;
+    }
+    if (fromStart)
+        pendingLocate.store (0);
+    recMode.store ((int) mode);
+    // (caller holds `lock`)
+    const bool counting = mode != RecMode::none && count && countIn;
+    countInLeft.store (counting ? seq().ticksPerBar() : 0);
+    if (mode != RecMode::none)
+    {
+        seq().used = true;
+        track().events.reserve (track().events.size() + 4096); // no allocation while recording
+    }
+    startFresh.store (true);
+    playing.store (true);
+}
+
+void Sequencer::stop()
+{
+    if (playing.load())
+        stopRequested.store (true);
+    recMode.store (0);
+    countInLeft.store (0);
+}
+
+juce::String Sequencer::positionString()
+{
+    // (caller holds `lock`)
+    const int tpb = seq().ticksPerBar();
+    const int beatTicks = ppq * 4 / juce::jmax (1, seq().tsigDen);
+    const int64_t t = tick.load();
+    const int64_t bar = t / tpb, inBar = t % tpb;
+    return juce::String (bar + 1).paddedLeft ('0', 3) + "." + juce::String (inBar / beatTicks + 1).paddedLeft ('0', 2)
+         + "." + juce::String (inBar % beatTicks).paddedLeft ('0', 2);
+}
+
+// ------------------------------------------------------------------ audio thread
+void Sequencer::addOff (int64_t offTick, int note, int channel)
+{
+    if (offs.size() < offs.capacity())
+        offs.push_back ({ offTick, note, channel });
+}
+
+void Sequencer::flushOffs (int samplePos)
+{
+    for (const auto& o : offs)
+        outBuf.addEvent (juce::MidiMessage::noteOff (o.channel, o.note), samplePos);
+    offs.clear();
+}
+
+void Sequencer::finishHeldRecordings (Sequence& sq)
+{
+    auto& tr = sq.tracks[(size_t) currentTrack];
+    for (auto& e : tr.events)
+        if (e.duration < 0)
+            e.duration = 24;
+    recStart.fill (-1);
+}
+
+void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity)
+{
+    const int64_t len = sq.lengthTicks();
+    const int64_t raw = tick.load() + (tickFrac >= 0.5 ? 1 : 0);
+    const int grid = timingTicks (timingIndex);
+    int64_t q = (raw + grid / 2) / grid * grid;
+    int notePass = pass;
+    if (q >= len)
+    {
+        if (sq.loop) { q -= len; ++notePass; } // belongs to the start of the next pass
+        else q = len - 1;
+    }
+    auto& tr = sq.tracks[(size_t) currentTrack];
+    tr.used = true;
+    tr.insert ({ q, note, juce::jlimit (1, 127, velocity), -1, notePass });
+    recStart[(size_t) note] = raw;
+}
+
+void Sequencer::recordNoteOff (Sequence& sq, int note)
+{
+    const auto start = recStart[(size_t) note];
+    if (start < 0)
+        return;
+    recStart[(size_t) note] = -1;
+    const int64_t now = tick.load();
+    auto& tr = sq.tracks[(size_t) currentTrack];
+    for (auto it = tr.events.rbegin(); it != tr.events.rend(); ++it)
+        if (it->note == note && it->duration < 0)
+        {
+            int64_t d = now - start;
+            if (d <= 0) d += sq.lengthTicks(); // released after the loop wrapped
+            it->duration = (int) juce::jlimit<int64_t> (1, 96 * 64, d);
+            break;
+        }
+}
+
+void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq)
+{
+    const auto& tr = sq.tracks[(size_t) currentTrack];
+    const int ch = tr.drum + 1; // pads / keyboards play the current track's drum
+    const bool recording = playing.load() && getRecMode() != RecMode::none && countInLeft.load() <= 0;
+
+    if (m.isNoteOn())
+    {
+        outBuf.addEvent (juce::MidiMessage::noteOn (ch, m.getNoteNumber(), m.getVelocity()), samplePos);
+        if (recording && ! eraseHeld.load())
+            recordNoteOn (sq, m.getNoteNumber(), m.getVelocity());
+    }
+    else if (m.isNoteOff())
+    {
+        outBuf.addEvent (juce::MidiMessage::noteOff (ch, m.getNoteNumber()), samplePos);
+        recordNoteOff (sq, m.getNoteNumber());
+    }
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+        for (int c = 1; c <= 4; ++c)
+            outBuf.addEvent (juce::MidiMessage::allNotesOff (c), samplePos);
+    else
+        outBuf.addEvent (m, samplePos);
+}
+
+void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
+{
+    // note offs that are due
+    for (size_t i = 0; i < offs.size();)
+    {
+        if (offs[i].tick <= t)
+        {
+            outBuf.addEvent (juce::MidiMessage::noteOff (offs[i].channel, offs[i].note), samplePos);
+            offs[i] = offs.back();
+            offs.pop_back();
+        }
+        else
+            ++i;
+    }
+
+    const int beatTicks = ppq * 4 / juce::jmax (1, sq.tsigDen);
+    if (count && t % beatTicks == 0)
+    {
+        clickPos = 0;
+        clickFreq = (t % sq.ticksPerBar() == 0) ? 1500.0f : 1000.0f;
+    }
+
+    const auto mode = getRecMode();
+    auto& cur = sq.tracks[(size_t) currentTrack];
+
+    // REC replaces what is already on the track (like a tape recorder);
+    // ERASE + pads removes those pads' notes as the sequence passes them.
+    if (mode == RecMode::rec || (mode != RecMode::none && eraseHeld.load()))
+    {
+        auto first = std::lower_bound (cur.events.begin(), cur.events.end(), t,
+                                       [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
+        auto last = first;
+        while (last != cur.events.end() && last->tick == t)
+            ++last;
+        auto newEnd = std::remove_if (first, last, [&] (const NoteEvent& e)
+        {
+            if (mode == RecMode::rec && ! eraseHeld.load())
+                return e.pass < pass; // keep what this pass recorded
+            for (const auto& h : heldPadNote)
+                if (h.load() == e.note)
+                    return true;
+            return false;
+        });
+        cur.events.erase (newEnd, last);
+    }
+
+    // playback
+    for (int ti = 0; ti < (int) sq.tracks.size(); ++ti)
+    {
+        auto& tr = sq.tracks[(size_t) ti];
+        if (! tr.used || ! tr.on || tr.events.empty())
+            continue;
+        auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
+                                    [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
+        for (; it != tr.events.end() && it->tick == t; ++it)
+        {
+            if (it->pass >= pass && ti == currentTrack && mode != RecMode::none)
+                continue; // just recorded in this pass: it was already heard live
+            const int vel = juce::jlimit (1, 127, it->velocity * tr.veloRatio / 100);
+            outBuf.addEvent (juce::MidiMessage::noteOn (tr.drum + 1, it->note, (juce::uint8) vel), samplePos);
+            addOff (t + juce::jmax (1, it->duration < 0 ? 24 : it->duration), it->note, tr.drum + 1);
+        }
+    }
+
+    // NOTE REPEAT: held pads retrigger on the Timing grid
+    if (noteRepeat.load())
+    {
+        const int grid = juce::jmax (timingTicks (timingIndex), 6);
+        if (t % grid == 0)
+            for (int p = 0; p < 16; ++p)
+            {
+                const int note = heldPadNote[(size_t) p].load();
+                if (note < 0)
+                    continue;
+                const int vel = heldPadVelocity[(size_t) p].load();
+                outBuf.addEvent (juce::MidiMessage::noteOn (cur.drum + 1, note, (juce::uint8) vel), samplePos);
+                addOff (t + grid / 2, note, cur.drum + 1);
+                if (mode != RecMode::none && countInLeft.load() <= 0 && ! eraseHeld.load())
+                {
+                    cur.used = true;
+                    cur.insert ({ t, note, vel, grid / 2, pass });
+                }
+            }
+    }
+}
+
+void Sequencer::process (juce::MidiBuffer& midi, int n)
+{
+    clickBufLen = juce::jmin (n, clickBuf.getNumSamples());
+    clickBuf.clear (0, 0, clickBufLen);
+    outBuf.clear();
+
+    const juce::SpinLock::ScopedLockType sl (lock);
+    auto& sq = sequences[(size_t) currentSeq];
+
+    if (const auto loc = pendingLocate.exchange (-1); loc >= 0)
+    {
+        tick.store (juce::jlimit<int64_t> (0, sq.lengthTicks(), loc));
+        tickFrac = 0.0;
+        flushOffs (0);
+    }
+
+    if (stopRequested.exchange (false))
+    {
+        playing.store (false);
+        flushOffs (0);
+        finishHeldRecordings (sq);
+        ++pass;
+        if (tick.load() >= sq.lengthTicks())
+            tick.store (0);
+    }
+
+    const double ticksPerSample = tempo() / 60.0 * ppq / rate;
+    int64_t t = tick.load();
+    auto liveIt = midi.cbegin();
+    const auto liveEnd = midi.cend();
+
+    for (int i = 0; i < n; ++i)
+    {
+        while (liveIt != liveEnd && (*liveIt).samplePosition <= i)
+        {
+            handleLive ((*liveIt).getMessage(), i, sq);
+            ++liveIt;
+        }
+
+        if (playing.load (std::memory_order_relaxed))
+        {
+            if (startFresh.exchange (false))
+            {
+                ++pass;
+                tickFrac = 0.0;
+                if (countInLeft.load() > 0)
+                {
+                    clickPos = 0;
+                    clickFreq = 1500.0f;
+                }
+                else
+                    onTick (sq, t, i);
+            }
+
+            tickFrac += ticksPerSample;
+            while (tickFrac >= 1.0)
+            {
+                tickFrac -= 1.0;
+
+                if (int left = countInLeft.load(); left > 0)
+                {
+                    // one bar count-in: clicks only, the position does not move
+                    --left;
+                    countInLeft.store (left);
+                    const int beatTicks = ppq * 4 / juce::jmax (1, sq.tsigDen);
+                    const int done = sq.ticksPerBar() - left;
+                    if (left > 0 && done % beatTicks == 0)
+                    {
+                        clickPos = 0;
+                        clickFreq = 1000.0f;
+                    }
+                    if (left == 0)
+                        onTick (sq, t, i);
+                    continue;
+                }
+
+                ++t;
+                if (t >= sq.lengthTicks())
+                {
+                    if (sq.loop)
+                    {
+                        t = 0;
+                        ++pass;
+                        if (getRecMode() == RecMode::rec)
+                            setRecMode (RecMode::overdub); // after the first pass REC becomes OVERDUB
+                    }
+                    else if (getRecMode() != RecMode::none)
+                    {
+                        ++sq.bars; // recording past the end adds bars
+                    }
+                    else
+                    {
+                        playing.store (false);
+                        flushOffs (i);
+                        t = 0;
+                        break;
+                    }
+                }
+                tick.store (t);
+                onTick (sq, t, i);
+            }
+        }
+
+        if (clickPos >= 0 && i < clickBufLen)
+        {
+            const float env = std::exp (-clickPos / (float) (rate * 0.008));
+            clickBuf.setSample (0, i, std::sin (juce::MathConstants<float>::twoPi * clickFreq * clickPos / (float) rate) * env * 0.5f);
+            if (++clickPos > rate * 0.05)
+                clickPos = -1;
+        }
+    }
+
+    for (; liveIt != liveEnd; ++liveIt)
+        handleLive ((*liveIt).getMessage(), juce::jmax (0, n - 1), sq);
+
+    tick.store (t);
+    midi.swapWith (outBuf);
+}
+
+void Sequencer::addClick (juce::AudioBuffer<float>& out)
+{
+    const int n = juce::jmin (clickBufLen, out.getNumSamples());
+    for (int c = 0; c < out.getNumChannels(); ++c)
+        out.addFrom (c, 0, clickBuf, 0, 0, n);
+}
+
+} // namespace rks

@@ -1,0 +1,101 @@
+#pragma once
+
+#include "SequenceData.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <atomic>
+
+namespace rks
+{
+
+// The sequencer: 99 sequences x 64 tracks, 96 PPQ clock, real-time recording
+// (REC / OVERDUB, timing correct, count-in, auto-overdub on loop), playback,
+// NOTE REPEAT, real-time ERASE and the metronome.
+//
+// Threading: the sequences and the settings marked below are touched by the audio
+// thread in process() (which holds `lock`) and by the message thread only while it
+// holds `lock` (the Machine takes it at each of its entry points). No other method
+// takes the lock itself, so the message thread can call them while holding it.
+class Sequencer
+{
+public:
+    static constexpr int ppq = 96;
+    enum class RecMode { none = 0, rec, overdub };
+
+    Sequencer();
+
+    void prepare (double sampleRate, int maxBlockSize);
+    // `midi` in: live notes (pads, MIDI keyboards); out: everything the sampler must play.
+    void process (juce::MidiBuffer& midi, int numSamples);
+    // adds the metronome click rendered by the last process() call
+    void addClick (juce::AudioBuffer<float>& out);
+
+    // ---- guarded by `lock`
+    juce::SpinLock lock;
+    std::array<Sequence, 99> sequences;
+    int currentSeq = 0;      // 0..98
+    int currentTrack = 0;    // 0..63
+    int timingIndex = 3;     // index into timingNames (1/16)
+    bool masterTempo = false;
+    double masterTempoValue = 120.0;
+    bool count = false;      // metronome (Count: ON/OFF)
+    bool countIn = true;     // one bar count-in before recording from stop
+
+    static const juce::StringArray timingNames;
+    static int timingTicks (int timingIndex); // grid in ticks (1 for OFF)
+
+    Sequence& seq() { return sequences[(size_t) currentSeq]; }
+    Track& track() { return seq().tracks[(size_t) currentTrack]; }
+    double tempo() const { return masterTempo ? masterTempoValue : sequences[(size_t) currentSeq].tempo; }
+
+    // ---- transport (message thread, with `lock` held)
+    void play (bool fromStart, RecMode mode = RecMode::none);
+    void stop();
+    void setRecMode (RecMode m) { recMode.store ((int) m); }   // punch in / out while playing
+    RecMode getRecMode() const { return (RecMode) recMode.load(); }
+    bool isPlaying() const { return playing.load(); }
+    bool isCountingIn() const { return countInLeft.load() > 0; }
+    int64_t getTick() const { return tick.load(); }
+    void locate (int64_t t) { pendingLocate.store (t); }
+    juce::String positionString(); // "001.01.00"
+
+    // live performance helpers (message thread)
+    std::atomic<bool> noteRepeat { false };
+    std::atomic<bool> eraseHeld { false };
+    std::array<std::atomic<int>, 16> heldPadNote;  // -1 = pad not held
+    std::array<std::atomic<int>, 16> heldPadVelocity;
+
+private:
+    struct PendingOff { int64_t tick; int note; int channel; };
+
+    void onTick (Sequence& sq, int64_t t, int samplePos);
+    void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq);
+    void recordNoteOn (Sequence& sq, int note, int velocity);
+    void recordNoteOff (Sequence& sq, int note);
+    void addOff (int64_t offTick, int note, int channel);
+    void flushOffs (int samplePos);
+    void finishHeldRecordings (Sequence& sq);
+
+    double rate = 44100.0;
+    std::atomic<bool> playing { false };
+    std::atomic<bool> stopRequested { false };
+    std::atomic<int> recMode { 0 };
+    std::atomic<int64_t> tick { 0 };
+    std::atomic<int64_t> pendingLocate { -1 };
+    std::atomic<int> countInLeft { 0 };
+    std::atomic<bool> startFresh { false };
+    double tickFrac = 0.0;
+    int pass = 0;
+
+    juce::MidiBuffer outBuf;
+    std::vector<PendingOff> offs;       // preallocated, never grows past its capacity
+    std::array<int64_t, 128> recStart;  // raw tick of each held, recording note (-1 = none)
+
+    // metronome
+    juce::AudioBuffer<float> clickBuf;
+    int clickBufLen = 0;
+    int clickPos = -1;
+    float clickFreq = 1000.0f;
+};
+
+} // namespace rks

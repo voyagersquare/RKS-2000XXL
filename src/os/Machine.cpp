@@ -4,54 +4,32 @@
 namespace rks
 {
 
-const juce::StringArray Machine::timingNames { "OFF", "1/8", "1/8(3)", "1/16", "1/16(3)", "1/32", "1/32(3)" };
+using Lock = juce::SpinLock::ScopedLockType;
+using RecMode = Sequencer::RecMode;
 
-Machine::Machine (Sampler& s, Transport& t, juce::MidiMessageCollector& out)
-    : sampler (s), transport (t), midiOut (out)
+Machine::Machine (Sampler& s, Sequencer& q, juce::MidiMessageCollector& out)
+    : sampler (s), sequencer (q), midiOut (out)
 {
-    timingIndex = 3; // 1/16
-    for (int i = 0; i < (int) sequences.size(); ++i)
-    {
-        auto& sq = sequences[(size_t) i];
-        sq.name = "Sequence" + juce::String (i + 1).paddedLeft ('0', 2);
-        for (int k = 0; k < (int) sq.tracks.size(); ++k)
-            sq.tracks[(size_t) k].name = "Track-" + juce::String (k + 1).paddedLeft ('0', 2);
-    }
-    syncTransport();
     showMainScreen();
 }
 
 Machine::~Machine() = default;
 
-double Machine::tempo() const
-{
-    return masterTempo ? masterTempoValue : sequences[(size_t) currentSeq].tempo;
-}
-
 void Machine::setTempo (double bpm)
 {
     bpm = juce::jlimit (30.0, 300.0, std::round (bpm * 10.0) / 10.0);
-    if (masterTempo)
-        masterTempoValue = bpm;
+    if (sequencer.masterTempo)
+        sequencer.masterTempoValue = bpm;
     else
         seq().tempo = bpm;
-    syncTransport();
 }
 
 void Machine::selectSequence (int index)
 {
-    currentSeq = juce::jlimit (0, 98, index);
-    syncTransport();
-}
-
-void Machine::syncTransport()
-{
-    transport.tempo = tempo();
-    transport.bars = seq().bars;
-    transport.loop = seq().loop;
-    transport.tsigNum = seq().tsigNum;
-    transport.tsigDen = seq().tsigDen;
-    requestRedraw();
+    if (sequencer.isPlaying())
+        return; // TODO: NEXT SEQ handles sequence changes while playing
+    sequencer.currentSeq = juce::jlimit (0, 98, index);
+    sequencer.locate (0);
 }
 
 void Machine::showMainScreen()
@@ -68,8 +46,9 @@ void Machine::showScreen (std::unique_ptr<Screen> s)
 const LcdScreen& Machine::getLcd()
 {
     // the Now: field and other live values change while playing
-    if (lcdDirty || transport.isPlaying())
+    if (lcdDirty || sequencer.isPlaying())
     {
+        const Lock sl (sequencer.lock);
         if (screen != nullptr)
             screen->draw (lcd);
         lcdDirty = false;
@@ -85,9 +64,38 @@ void Machine::openMode (int digit)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
 }
 
+void Machine::takeUndoSnapshot()
+{
+    undoSnapshot = seq();
+    undoSeqIndex = sequencer.currentSeq;
+}
+
+void Machine::startTransport (bool fromStart)
+{
+    const auto mode = recArmed ? RecMode::rec : (overdubArmed ? RecMode::overdub : RecMode::none);
+    if (mode != RecMode::none && ! sequencer.isPlaying())
+        takeUndoSnapshot();
+    if (sequencer.isPlaying() && fromStart)
+        sequencer.locate (0);
+    sequencer.play (fromStart, mode);
+    recArmed = overdubArmed = false;
+}
+
 void Machine::buttonDown (const juce::String& id)
 {
-    if (id == "SHIFT") { shiftHeld = true; requestRedraw(); return; }
+    {
+        const Lock sl (sequencer.lock);
+        handleButtonDown (id);
+    }
+    requestRedraw();
+}
+
+void Machine::handleButtonDown (const juce::String& id)
+{
+    const bool playing = sequencer.isPlaying();
+
+    if (id == "SHIFT") { shiftHeld = true; return; }
+    if (id == "GO_TO") { goToHeld = true; sequencer.locate (0); return; }
 
     if (id.startsWith ("NUM"))
     {
@@ -118,52 +126,139 @@ void Machine::buttonDown (const juce::String& id)
         // TODO: the real unit first shows the "Assign 16 levels" window (VELOCITY / NOTE VAR)
         sixteenLevels = ! sixteenLevels;
         if (sixteenLevels)
-            sixteenLevelsNote = sampler.getProgram (sampler.drumProgram (0)).padNote[(size_t) lastPadIndex];
-    }
-    else if (id == "PLAY") transport.play (false);
-    else if (id == "PLAY_START") transport.play (true);
-    else if (id == "STOP")
-    {
-        transport.stop();
-        midiOut.addMessageToQueue (juce::MidiMessage::allNotesOff (1).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001));
-    }
-    else if (id == "REC")      transport.recording = ! transport.recording.load();
-    else if (id == "OVERDUB")  transport.overdub = ! transport.overdub.load();
-    else if (id == "GO_TO" || id == "BAR_LEFT")
-    {
-        if (id == "BAR_LEFT" && shiftHeld) transport.setTick (0);
-        else if (id == "BAR_LEFT")
-        {
-            const auto bar = transport.ticksPerBar();
-            transport.setTick (juce::jmax<int64_t> (0, (transport.getTick() - 1) / bar * bar));
-        }
-        else transport.setTick (0);
-    }
-    else if (id == "BAR_RIGHT")
-    {
-        const auto bar = transport.ticksPerBar();
-        const auto t = shiftHeld ? transport.lengthTicks() - bar : (transport.getTick() / bar + 1) * bar;
-        transport.setTick (juce::jlimit<int64_t> (0, transport.lengthTicks() - 1, t));
-    }
-    else if (id == "TAP_TEMPO")
-    {
-        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-        if (! tapTimes.empty() && now - tapTimes.back() > 2.0)
-            tapTimes.clear();
-        tapTimes.push_back (now);
-        if (tapTimes.size() > 4)
-            tapTimes.erase (tapTimes.begin());
-        if (tapTimes.size() >= 2)
-            setTempo (60.0 * (double) (tapTimes.size() - 1) / (tapTimes.back() - tapTimes.front()));
+            sixteenLevelsNote = sampler.getProgram (sampler.drumProgram (track().drum)).padNote[(size_t) lastPadIndex];
     }
 
-    requestRedraw();
+    // ---- transport / recording
+    else if (id == "PLAY")       startTransport (false);
+    else if (id == "PLAY_START") startTransport (true);
+    else if (id == "STOP")
+    {
+        sequencer.stop();
+        recArmed = overdubArmed = false;
+        eraseLatched = false;
+        sequencer.eraseHeld = false;
+        midiOut.addMessageToQueue (juce::MidiMessage::allNotesOff (1).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001));
+    }
+    else if (id == "REC")
+    {
+        if (playing)
+        {
+            // punch in / out
+            if (sequencer.getRecMode() == RecMode::none) takeUndoSnapshot();
+            sequencer.setRecMode (sequencer.getRecMode() == RecMode::rec ? RecMode::none : RecMode::rec);
+        }
+        else
+        {
+            recArmed = ! recArmed;   // then press PLAY or PLAY START (same as holding REC)
+            overdubArmed = false;
+        }
+    }
+    else if (id == "OVERDUB")
+    {
+        if (playing)
+        {
+            if (sequencer.getRecMode() == RecMode::none) takeUndoSnapshot();
+            sequencer.setRecMode (sequencer.getRecMode() == RecMode::overdub ? RecMode::none : RecMode::overdub);
+        }
+        else
+        {
+            overdubArmed = ! overdubArmed;
+            recArmed = false;
+        }
+    }
+    else if (id == "UNDO_SEQ")
+    {
+        if (! playing && undoSnapshot.has_value() && undoSeqIndex == sequencer.currentSeq)
+        {
+            std::swap (*undoSnapshot, seq()); // pressing again redoes
+        }
+    }
+    else if (id == "ERASE")
+    {
+        if (playing)
+        {
+            // mouse: ERASE latches; play the pads whose notes should be erased
+            eraseLatched = ! eraseLatched;
+            sequencer.eraseHeld = eraseLatched;
+            if (eraseLatched && sequencer.getRecMode() == RecMode::none)
+                sequencer.setRecMode (RecMode::overdub); // erasing works in overdub
+        }
+        else
+            showScreen (std::make_unique<PlaceholderScreen> (*this, "ERASE"));
+    }
+    else if (id == "ERASE_KEY")  // computer keyboard: hold to erase
+    {
+        sequencer.eraseHeld = true;
+        if (playing && sequencer.getRecMode() == RecMode::none)
+            sequencer.setRecMode (RecMode::overdub);
+    }
+
+    // ---- locate
+    else if (id == "BAR_LEFT" || id == "BAR_RIGHT")
+    {
+        const auto bar = seq().ticksPerBar();
+        const auto len = seq().lengthTicks();
+        const auto now = sequencer.getTick();
+        int64_t t;
+        if (id == "BAR_LEFT")
+            t = (shiftHeld || goToHeld) ? 0 : ((now % bar) != 0 ? now / bar * bar : now - bar);
+        else
+            t = (shiftHeld || goToHeld) ? len : (now / bar + 1) * bar;
+        sequencer.locate (juce::jlimit<int64_t> (0, len, t));
+    }
+    else if (id == "STEP_LEFT" || id == "STEP_RIGHT")
+    {
+        const int dir = id == "STEP_LEFT" ? -1 : 1;
+        const auto now = sequencer.getTick();
+        int64_t t = now;
+        if (shiftHeld)
+        {
+            // SHIFT: previous / next event on the current track
+            const auto& ev = track().events;
+            if (dir > 0)
+            {
+                for (const auto& e : ev) if (e.tick > now) { t = e.tick; break; }
+            }
+            else
+            {
+                for (auto it = ev.rbegin(); it != ev.rend(); ++it) if (it->tick < now) { t = it->tick; break; }
+            }
+        }
+        else
+        {
+            const int grid = Sequencer::timingTicks (sequencer.timingIndex);
+            t = dir > 0 ? (now / grid + 1) * grid : ((now % grid) != 0 ? now / grid * grid : now - grid);
+        }
+        sequencer.locate (juce::jlimit<int64_t> (0, seq().lengthTicks(), t));
+    }
+
+    // ---- TAP TEMPO / NOTE REPEAT
+    else if (id == "TAP_TEMPO")
+    {
+        tapHeld = true;
+        if (playing)
+            sequencer.noteRepeat = true; // hold and play pads: notes repeat on the Timing grid
+        else
+        {
+            const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            if (! tapTimes.empty() && now - tapTimes.back() > 2.0)
+                tapTimes.clear();
+            tapTimes.push_back (now);
+            if (tapTimes.size() > 4)
+                tapTimes.erase (tapTimes.begin());
+            if (tapTimes.size() >= 2)
+                setTempo (60.0 * (double) (tapTimes.size() - 1) / (tapTimes.back() - tapTimes.front()));
+        }
+    }
 }
 
 void Machine::buttonUp (const juce::String& id)
 {
-    if (id == "SHIFT")
-        shiftHeld = false;
+    if (id == "SHIFT") shiftHeld = false;
+    else if (id == "GO_TO") goToHeld = false;
+    else if (id == "TAP_TEMPO") { tapHeld = false; sequencer.noteRepeat = false; }
+    else if (id == "ERASE_KEY") sequencer.eraseHeld = eraseLatched;
     requestRedraw();
 }
 
@@ -178,32 +273,41 @@ void Machine::sendNote (int note, int velocity, bool on)
 
 void Machine::padDown (int pad, int velocity)
 {
-    const int padIndex = padBank * 16 + pad;
-    auto& pgm = sampler.getProgram (sampler.drumProgram (0));
-    int note = pgm.padNote[(size_t) padIndex];
-
-    if (sixteenLevels)
+    int note = 0;
     {
-        // VELOCITY type: PAD 1 weakest .. PAD 16 strongest, all pads play the same note
-        note = sixteenLevelsNote;
-        velocity = (pad + 1) * 127 / 16;
-    }
-    else
-    {
-        lastPadIndex = padIndex;
-        if (fullLevel)
-            velocity = 127;
+        const Lock sl (sequencer.lock);
+        const int padIndex = padBank * 16 + pad;
+        auto& pgm = sampler.getProgram (sampler.drumProgram (track().drum));
+        note = pgm.padNote[(size_t) padIndex];
+
+        if (sixteenLevels)
+        {
+            // VELOCITY type: PAD 1 weakest .. PAD 16 strongest, all pads play the same note
+            note = sixteenLevelsNote;
+            velocity = (pad + 1) * 127 / 16;
+        }
+        else
+        {
+            lastPadIndex = padIndex;
+            if (fullLevel)
+                velocity = 127;
+        }
+        if (screen)
+            screen->onPad (padIndex, note, velocity);
     }
 
-    sendNote (note, velocity, true);
+    sequencer.heldPadVelocity[(size_t) pad] = velocity;
+    sequencer.heldPadNote[(size_t) pad] = note;
+    // while erasing, the pads only select what to erase
+    if (! sequencer.eraseHeld.load())
+        sendNote (note, velocity, true);
     heldPadNotes[pad] = note;
-    if (screen)
-        screen->onPad (padIndex, note, velocity);
     requestRedraw();
 }
 
 void Machine::padUp (int pad)
 {
+    sequencer.heldPadNote[(size_t) pad] = -1;
     auto it = heldPadNotes.find (pad);
     if (it != heldPadNotes.end())
     {
@@ -214,25 +318,36 @@ void Machine::padUp (int pad)
 
 void Machine::dataWheel (int steps)
 {
-    if (screen)
-        screen->onWheel (steps);
+    {
+        const Lock sl (sequencer.lock);
+        if (screen)
+            screen->onWheel (steps);
+    }
+    requestRedraw();
 }
 
 void Machine::setMainVolume (float v01)
 {
-    // audio taper
-    sampler.masterVolume = v01 * v01;
+    sampler.masterVolume = v01 * v01; // audio taper
 }
 
-bool Machine::led (const juce::String& id) const
+bool Machine::led (const juce::String& id)
 {
+    const auto mode = sequencer.getRecMode();
+    const bool blink = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
     if (id.startsWith ("BANK_")) return padBank == id.getLastCharacters (1)[0] - 'A';
     if (id == "FULL_LEVEL") return fullLevel;
     if (id == "16_LEVELS") return sixteenLevels;
-    if (id == "PLAY") return transport.isPlaying();
-    if (id == "REC") return transport.recording.load();
-    if (id == "OVERDUB") return transport.overdub.load();
+    if (id == "PLAY") return sequencer.isPlaying();
+    if (id == "REC") return mode == RecMode::rec || (recArmed && blink) || (sequencer.isCountingIn() && mode == RecMode::rec && blink);
+    if (id == "OVERDUB") return mode == RecMode::overdub || (overdubArmed && blink);
+    if (id == "UNDO_SEQ") return undoSnapshot.has_value() && undoSeqIndex == sequencer.currentSeq && ! sequencer.isPlaying();
     return false;
+}
+
+bool Machine::isLatched (const juce::String& id) const
+{
+    return (id == "ERASE" && eraseLatched) || (id == "TAP_TEMPO" && tapHeld);
 }
 
 } // namespace rks

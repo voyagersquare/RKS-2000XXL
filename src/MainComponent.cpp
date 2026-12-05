@@ -55,7 +55,7 @@ void MainComponent::enableAllMidiInputs()
 void MainComponent::prepareToPlay (int samplesPerBlockExpected, double sampleRate)
 {
     sampler.prepare (sampleRate, samplesPerBlockExpected);
-    transport.prepare (sampleRate);
+    sequencer.prepare (sampleRate, samplesPerBlockExpected);
     midiCollector.reset (sampleRate);
     midiBlock.ensureSize (4096);
 }
@@ -66,15 +66,30 @@ void MainComponent::getNextAudioBlock (const juce::AudioSourceChannelInfo& info)
                                   info.startSample, info.numSamples);
     midiBlock.clear();
     midiCollector.removeNextBlockOfMessages (midiBlock, info.numSamples);
+    sequencer.process (midiBlock, info.numSamples);   // live notes + recording + playback
     sampler.process (buf, midiBlock);
-    transport.process (buf);
+    sequencer.addClick (buf);
 }
 
 void MainComponent::releaseResources() {}
 
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colour (0xff121314));
+}
+
 void MainComponent::resized()
 {
-    panel.setBounds (getLocalBounds());
+    // keep the panel's proportions (no stretching when maximised / full screen): letterbox it
+    const auto area = getLocalBounds().toFloat();
+    const float aspect = panel.getAspectRatio();
+    float w = area.getWidth(), h = w / aspect;
+    if (h > area.getHeight())
+    {
+        h = area.getHeight();
+        w = h * aspect;
+    }
+    panel.setBounds (juce::Rectangle<float> (w, h).withCentre (area.getCentre()).toNearestInt());
 }
 
 void MainComponent::showAudioSettings()

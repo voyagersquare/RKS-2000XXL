@@ -85,8 +85,8 @@ juce::Image LcdScreen::render (int dotPx) const
 {
     juce::Image img (juce::Image::ARGB, width * dotPx, height * dotPx, true);
     juce::Graphics g (img);
-    const auto on = juce::Colour (0xff1c2a63);       // dark blue dots
-    const auto off = juce::Colour (0x0f1c2a63);      // faint "ghost" dots of the matrix
+    const auto on = juce::Colour (0xffe4f1ff);       // very light blue, almost white dots
+    const auto off = juce::Colour (0x0cc8dcff);      // faint "ghost" dots of the matrix
     const float gap = juce::jmax (0.5f, dotPx * 0.12f);
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)

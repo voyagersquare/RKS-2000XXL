@@ -10,12 +10,16 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [x] Padovi (miš, tipkovnica, MIDI), banke, FULL LEVEL, 16 LEVELS (velocity), TAP TEMPO
 - [x] Sat sekvencera (96 PPQ), PLAY / PLAY START / STOP, Loop, Bars, metronom
 
-## 0.2 — sekvencer
-- [ ] Snimanje padova u drum track (REC, OVERDUB), timing correct (kvantizacija), swing
-- [ ] Reprodukcija 64 tracka, MUTE / SOLO, UNDO SEQ, ERASE
-- [ ] Prozori: Sequence, Tempo Change, Time Correct, Count/Metronome, Track
-- [ ] Count-in, NOTE REPEAT, NEXT SEQ, STEP EDIT, EDIT SEQUENCE (F1/F2)
-- [ ] Locate (GO TO, STEP < >, BAR << >>) prema priručniku
+## 0.2 — sekvencer (jezgra gotova)
+- [x] Snimanje padova u drum track (REC, OVERDUB), timing correct (kvantizacija)
+- [x] Reprodukcija 64 tracka, ON:YES/NO, UNDO SEQ, ERASE u stvarnom vremenu
+- [x] Count-in, NOTE REPEAT, auto-OVERDUB u petlji, produživanje taktova
+- [x] Locate: STEP < > (SHIFT = događaji), BAR << >> (SHIFT/GO TO = početak/kraj)
+- [x] Automatski testovi sekvencera (tests/SequencerTest.cpp)
+- [ ] Swing i Shift timing (Time Correct prozor)
+- [ ] TrMUTE / SOLO ekrani, TRACK MUTE i NEXT SEQ tipke
+- [ ] Prozori: Sequence (ime, brisanje, kopiranje), Tempo Change, Count/Metronome, Track
+- [ ] STEP EDIT, EDIT SEQUENCE (F1/F2), ERASE prozor
 
 ## 0.3 — zvukovi i programi
 - [ ] PROGRAM mode (SHIFT+6): Pgm/Note/pad assign, Tune, Attack, Decay, Dcy md, Filter, Velo → ...

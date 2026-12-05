@@ -92,8 +92,8 @@ M = {
     "panelGray": mat("panelGray", srgb("#7f858d"), rough=0.6, spec=0.3),
     "labelWhite": mat("labelWhite", srgb("#e9e8e3"), rough=0.6, spec=0.3),
     "bezel": mat("bezel", srgb("#141516"), rough=0.35, spec=0.6),
-    "lcd": mat("lcd", srgb("#bfe8d6"), rough=0.15, spec=0.6,
-               emit=(srgb("#a9e3cc"), 0.35)),
+    "lcd": mat("lcd", srgb("#0a1238"), rough=0.15, spec=0.6,
+               emit=(srgb("#0d1a52"), 0.35)),
     "cream": mat("cream", srgb("#e2d8bd"), rough=0.42, spec=0.45),
     "blue": mat("blue", srgb("#1d3a6b"), rough=0.38, spec=0.5),
     "red": mat("red", srgb("#9c1a14"), rough=0.4, spec=0.5),
@@ -173,11 +173,14 @@ FONT_REG = bpy.data.fonts.load(os.path.join(ROOT, "design", "fonts", "Liberation
 FONT_BOLD = bpy.data.fonts.load(os.path.join(ROOT, "design", "fonts", "LiberationSans-Bold.ttf"))
 
 
+LABEL_SCALE = 1.45  # all printed labels, relative to the first version
+
+
 def text(t, x, y, size, z, material=None, align="CENTER", valign="CENTER", bold=True):
     cu = bpy.data.curves.new("txt", "FONT")
     cu.font = FONT_BOLD if bold else FONT_REG
     cu.body = t
-    cu.size = size * U * 1.25
+    cu.size = size * U * 1.25 * LABEL_SCALE
     cu.align_x = align
     cu.align_y = valign
     cu.space_line = 0.95
@@ -259,14 +262,14 @@ for b in L["buttons"]:
     bid = b["id"]
     if bid.startswith("F") and len(bid) == 2:
         # grey F-label tag
-        rounded_box("ftag_" + bid, x - 15, 309, x + 15, 321, TOP, TOP + 0.6, 1, M["fLabel"], seg=1)
-        text(bid, x, 315, 8, TOP + 0.6, M["inkWhite"])
+        rounded_box("ftag_" + bid, x - 18, 306, x + 18, 324, TOP, TOP + 0.6, 1, M["fLabel"], seg=1)
+        text(bid, x, 315, 7.5, TOP + 0.6, M["inkWhite"])
         continue
     if bid.startswith("NUM"):
-        text(label, x, y - 21, 9, TOP)
+        text(label, x, y - 23, 9, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 20, y + 13, x + 20, y + 21, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-            text(sub, x, y + 17, 5, TOP + 0.4, M["ink"])
+            rounded_box("subtag_" + bid, x - 26, y + 11, x + 26, y + 23, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+            text(sub, x, y + 17, 6, TOP + 0.4, M["ink"])
         continue
     if bid.startswith("CURSOR"):
         arrow = {"CURSOR_UP": "^", "CURSOR_DOWN": "v", "CURSOR_LEFT": "<", "CURSOR_RIGHT": ">"}[bid]
@@ -275,37 +278,37 @@ for b in L["buttons"]:
     if bid in ("STEP_LEFT", "STEP_RIGHT", "BAR_LEFT", "BAR_RIGHT"):
         text(label, x, y - 25, 14 if "STEP" in bid else 12, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 24, y + 17, x + 24, y + 27, TOP, TOP + 0.4, 1, M["bezel"], seg=1)
-            text(sub, x, y + 22, 7, TOP + 0.4, M["inkWhite"])
+            rounded_box("subtag_" + bid, x - 26, y + 16, x + 26, y + 30, TOP, TOP + 0.4, 1, M["bezel"], seg=1)
+            text(sub, x, y + 23, 6.5, TOP + 0.4, M["inkWhite"])
         continue
     if bid in ("SHIFT", "ENTER"):
         text(label, x, y - 20, 8, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 18, y + 13, x + 18, y + 21, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-            text(sub, x, y + 17, 5, TOP + 0.4, M["ink"])
+            rounded_box("subtag_" + bid, x - 22, y + 12, x + 22, y + 24, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+            text(sub, x, y + 18, 5.2, TOP + 0.4, M["ink"])
         continue
     if bid.startswith("BANK_"):
         text(label, x, y - 38, 9, TOP + 0.4)
         continue
     if bid == "AFTER":
         text(label, x, y - 38, 9, TOP)
-        rounded_box("subtag_AFTER", x - 22, y + 16, x + 22, y + 24, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-        text(sub, x, y + 20, 5, TOP + 0.4)
+        rounded_box("subtag_AFTER", x - 26, y + 15, x + 26, y + 27, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+        text(sub, x, y + 21, 5.2, TOP + 0.4)
         continue
     if bid in ("FULL_LEVEL", "16_LEVELS", "NEXT_SEQ", "TRACK_MUTE"):
         text(label, x, y - 40, 9, TOP + 0.4)
         if sub:
-            text(sub, x, y + 22, 8, TOP + 0.4, M["ink"])
+            text(sub, x, y + 22, 7, TOP + 0.4, M["ink"])
         continue
     if bid in ("REC", "OVERDUB", "PLAY"):
         lx = b["led"][0]
         lines = label.split("\n")
-        text(label, x + 6, y - 42 if len(lines) > 1 else y - 40, 9, TOP)
+        text(label, x + 9, y - 44 if len(lines) > 1 else y - 40, 9, TOP)
         continue
     # generic: label above the key (and above its LED, if it has one)
     nlines = label.count("\n") + 1
     top = b["led"][1] - 6 if b.get("led") else y - h / 2 - 4
-    text(label, x, top - 6 - (nlines - 1) * 6, 9, TOP)
+    text(label, x, top - 7 - (nlines - 1) * 8, 9, TOP)
 
 # ---------------------------------------------------------------- pads
 PW, PH = L["pads"]["size"]
@@ -337,7 +340,7 @@ for k in L["knobs"]:
         rb = rounded_box("knurl", bx - 1.6, by - 1.6, bx + 1.6, by + 1.6, TOP + 1, TOP + 13, 1, M["knob"], seg=1)
     cap = M["capOrange"] if k["cap"] == "orange" else M["capWhite"]
     cylinder("knob_cap_" + k["id"], x, y, r * 0.62, TOP + 14, TOP + 19, cap, verts=96, bevel=1.5)
-    text(k["label"], x, y - r - 13, 9, TOP + 0.4)
+    text(k["label"], x, y - r - 20, 9, TOP + 0.4)
 
 # ---------------------------------------------------------------- data wheel (no dimple: drawn by the app)
 wh = L["wheel"]
@@ -369,8 +372,8 @@ grip = rounded_box("slider_grip", sl["x"] - cw / 2 + 4, -1.2, sl["x"] + cw / 2 -
 for t in L["texts"]:
     text(t["t"], t["x"], t["y"], t["s"], TOP + 0.4)
 
-text(L["productName"], 1400, 1012, 16, TOP, M["ink"], align="RIGHT")
-text("MIDI PRODUCTION CENTER EMULATOR", 1400, 1030, 7, TOP, M["ink"], align="RIGHT")
+text(L["productName"], 1400, 1010, 12, TOP, M["ink"], align="RIGHT")
+text("MIDI PRODUCTION CENTER EMULATOR", 1400, 1030, 5.5, TOP, M["ink"], align="RIGHT")
 
 # ---------------------------------------------------------------- camera, light, render settings
 cam_data = bpy.data.cameras.new("cam")

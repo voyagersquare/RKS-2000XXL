@@ -1,0 +1,164 @@
+// Headless tests of the sequencer: recording, timing correct, loop -> overdub,
+// playback, REC replacing old notes, count-in, note repeat, erase.
+// Build target: RKSTests (run it; exit code 0 = all passed).
+
+#include "engine/Sequencer.h"
+
+#include <iostream>
+
+using namespace rks;
+using RecMode = Sequencer::RecMode;
+
+static int failures = 0;
+#define CHECK(cond) do { if (! (cond)) { ++failures; std::cerr << "FAILED line " << __LINE__ << ": " #cond "\n"; } } while (0)
+
+namespace
+{
+constexpr double sr = 48000.0;
+constexpr int block = 480; // 10 ms
+
+struct Rig
+{
+    Sequencer s;
+    std::vector<std::pair<int64_t, int>> played; // (tick when emitted, note) for note-ons
+
+    Rig()
+    {
+        s.prepare (sr, block);
+        const juce::SpinLock::ScopedLockType sl (s.lock);
+        s.seq().tempo = 120.0;
+        s.seq().bars = 1;
+        s.seq().loop = true;
+    }
+
+    // runs `n` blocks; `inject(blockIndex, midi)` may add live MIDI
+    template <typename F>
+    void run (int n, F inject)
+    {
+        for (int b = 0; b < n; ++b)
+        {
+            juce::MidiBuffer m;
+            inject (b, m);
+            s.process (m, block);
+            for (const auto meta : m)
+                if (meta.getMessage().isNoteOn())
+                    played.push_back ({ s.getTick(), meta.getMessage().getNoteNumber() });
+        }
+    }
+    void run (int n) { run (n, [] (int, juce::MidiBuffer&) {}); }
+
+    void play (bool fromStart, RecMode mode)
+    {
+        const juce::SpinLock::ScopedLockType sl (s.lock);
+        s.play (fromStart, mode);
+    }
+    void stop() { s.stop(); run (1); }
+    std::vector<NoteEvent> events()
+    {
+        const juce::SpinLock::ScopedLockType sl (s.lock);
+        return s.track().events;
+    }
+};
+
+// 120 BPM, 96 PPQ: 192 ticks per second -> one bar (384 ticks) = 2 s = 200 blocks of 10 ms
+int blockForTick (int64_t t) { return (int) (t / 192.0 * 100.0); }
+} // namespace
+
+int main()
+{
+    // ---- 1. record 4 notes slightly off the 1/16 grid, check timing correct
+    {
+        Rig r;
+        r.play (true, RecMode::rec);
+        const int64_t hits[] = { 2, 98, 190, 291 }; // near 0, 96, 192, 288
+        r.run (190, [&] (int b, juce::MidiBuffer& m)
+        {
+            for (auto t : hits)
+                if (b == blockForTick (t))
+                {
+                    m.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+                    m.addEvent (juce::MidiMessage::noteOff (1, 36), block - 1);
+                }
+        });
+        auto ev = r.events();
+        CHECK (ev.size() == 4);
+        if (ev.size() == 4)
+        {
+            CHECK (ev[0].tick == 0);
+            CHECK (ev[1].tick == 96);
+            CHECK (ev[2].tick == 192);
+            CHECK (ev[3].tick == 288);
+            CHECK (ev[0].duration > 0);
+        }
+
+        // ---- 2. after the loop wraps, REC becomes OVERDUB and the notes play back
+        r.played.clear();
+        r.run (200); // ticks ~365 -> wrap -> ~365 of the next pass (all 4 notes once)
+        CHECK (r.s.getRecMode() == RecMode::overdub);
+        int heard = 0;
+        for (auto& p : r.played) if (p.second == 36) ++heard;
+        CHECK (heard == 4);
+        if (heard != 4) std::cerr << "  heard " << heard << "\n";
+        CHECK (r.events().size() == 4); // overdub keeps them
+
+        // ---- 3. REC again over the same track, no new notes: old notes are erased
+        r.stop();
+        r.play (true, RecMode::rec);
+        r.run (205);
+        CHECK (r.events().empty());
+        r.stop();
+    }
+
+    // ---- 4. count-in: the position does not move during the first bar
+    {
+        Rig r;
+        { const juce::SpinLock::ScopedLockType sl (r.s.lock); r.s.count = true; }
+        r.play (true, RecMode::rec);
+        r.run (150);
+        CHECK (r.s.isCountingIn());
+        CHECK (r.s.getTick() == 0);
+        r.run (60);
+        CHECK (! r.s.isCountingIn());
+        CHECK (r.s.getTick() > 0);
+        r.stop();
+    }
+
+    // ---- 5. note repeat: a held pad records on every 1/16 while recording
+    {
+        Rig r;
+        r.play (true, RecMode::overdub);
+        r.s.heldPadNote[0] = 40;
+        r.s.heldPadVelocity[0] = 90;
+        r.s.noteRepeat = true;
+        r.run (100); // half a bar = 8 sixteenths
+        r.s.noteRepeat = false;
+        r.s.heldPadNote[0] = -1;
+        auto ev = r.events();
+        CHECK (ev.size() >= 8 && ev.size() <= 9);
+        bool onGrid = true;
+        for (auto& e : ev) onGrid = onGrid && (e.tick % 24 == 0) && e.note == 40;
+        CHECK (onGrid);
+
+        // ---- 6. erase: holding ERASE + pad while overdubbing removes that note
+        r.run (110); // to the end of the bar
+        r.s.eraseHeld = true;
+        r.s.heldPadNote[0] = 40;
+        r.run (205); // one full pass
+        r.s.eraseHeld = false;
+        r.s.heldPadNote[0] = -1;
+        CHECK (r.events().empty());
+        r.stop();
+    }
+
+    // ---- 7. playback without loop stops at the end
+    {
+        Rig r;
+        { const juce::SpinLock::ScopedLockType sl (r.s.lock); r.s.seq().loop = false; }
+        r.play (true, RecMode::none);
+        r.run (210);
+        CHECK (! r.s.isPlaying());
+    }
+
+    std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
+    return failures == 0 ? 0 : 1;
+}

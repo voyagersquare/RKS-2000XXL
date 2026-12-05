@@ -53,10 +53,14 @@ void PanelComponent::timerCallback()
         const auto sx = (float) getWidth() / layout.width, sy = (float) getHeight() / layout.height;
         repaint (layout.lcdActive.expanded (4).transformedBy (juce::AffineTransform::scale (sx, sy)).getSmallestIntegerContainer());
     }
-    // LEDs follow the transport (PLAY etc.)
-    if (machine.transport.isPlaying() != lastPlaying)
+    // LEDs follow the transport and blink while armed / counting in
+    std::vector<bool> leds;
+    for (const auto& b : layout.buttons)
+        if (b.led.has_value())
+            leds.push_back (machine.led (b.id));
+    if (leds != lastLeds)
     {
-        lastPlaying = machine.transport.isPlaying();
+        lastLeds = leds;
         repaint();
     }
 }
@@ -77,7 +81,7 @@ void PanelComponent::paint (juce::Graphics& g)
     // pressed keys: pushed in (darker) — the render shows them up
     for (const auto& b : layout.buttons)
     {
-        if (pressedButtons.count (b.id) != 0)
+        if (pressedButtons.count (b.id) != 0 || machine.isLatched (b.id))
         {
             g.setColour (juce::Colours::black.withAlpha (0.30f));
             g.fillRoundedRectangle (b.r.expanded (1.0f), 4.0f);
@@ -357,7 +361,12 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
     if (code == juce::KeyPress::downKey)   return press ("CURSOR_DOWN");
     if (code == juce::KeyPress::returnKey) return press ("ENTER");
     if (code == juce::KeyPress::escapeKey) return press ("MAIN_SCREEN");
-    if (code == juce::KeyPress::spaceKey)  return press (machine.transport.isPlaying() ? "STOP" : "PLAY");
+    if (code == juce::KeyPress::spaceKey)  return key.getModifiers().isAnyModifierKeyDown() ? true
+                                                  : press (machine.sequencer.isPlaying() ? "STOP" : "PLAY");
+    if (code == juce::KeyPress::F9Key)     return press ("REC");
+    if (code == juce::KeyPress::F10Key)    return press ("OVERDUB");
+    if (code == juce::KeyPress::F11Key)    return press ("UNDO_SEQ");
+    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return true; // ERASE (held)
     if (code == juce::KeyPress::homeKey)   return press ("PLAY_START");
     if (code == juce::KeyPress::tabKey)    return press ("OPEN_WINDOW");
     if (code == juce::KeyPress::pageUpKey || key.getTextCharacter() == '+')   { machine.dataWheel (1);  wheelAngle += wheelStepAngle; repaint(); return true; }
@@ -370,6 +379,8 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
             return press ("NUM" + juce::String (i));
 
     const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    if (ch == 'n')
+        return true; // NOTE REPEAT (held), handled in keyStateChanged
     for (const auto& pk : padKeys)
         if (ch == (juce::juce_wchar) pk.key)
             return true; // handled in keyStateChanged (needs key up as well)
@@ -379,6 +390,22 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
 bool PanelComponent::keyStateChanged (bool)
 {
     bool handled = false;
+
+    // held keys: N = TAP TEMPO / NOTE REPEAT, Delete or Backspace = ERASE
+    auto holdKey = [&] (bool down, bool& was, const juce::String& id)
+    {
+        if (down == was)
+            return;
+        was = down;
+        handled = true;
+        if (down) { pressedButtons.insert (id == "ERASE_KEY" ? "ERASE" : id); machine.buttonDown (id); }
+        else      { pressedButtons.erase (id == "ERASE_KEY" ? "ERASE" : id); machine.buttonUp (id); }
+        repaint();
+    };
+    holdKey (keyDown ('n'), repeatKeyDown, "TAP_TEMPO");
+    holdKey (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::deleteKey)
+                 || juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::backspaceKey), eraseKeyDown, "ERASE_KEY");
+
     for (const auto& pk : padKeys)
     {
         const bool down = keyDown (pk.key);

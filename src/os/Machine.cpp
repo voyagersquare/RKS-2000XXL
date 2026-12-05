@@ -39,7 +39,29 @@ void Machine::showMainScreen()
 
 void Machine::showScreen (std::unique_ptr<Screen> s)
 {
+    // screens often replace themselves from their own handlers: keep them alive until later
+    if (screen) retired.push_back (std::move (screen));
+    for (auto& b : below) retired.push_back (std::move (b));
+    below.clear();
     screen = std::move (s);
+    requestRedraw();
+}
+
+void Machine::openWindow (std::unique_ptr<Screen> w)
+{
+    w->parent = screen.get();
+    below.push_back (std::move (screen));
+    screen = std::move (w);
+    requestRedraw();
+}
+
+void Machine::closeWindow()
+{
+    if (below.empty())
+        return showMainScreen();
+    retired.push_back (std::move (screen));
+    screen = std::move (below.back());
+    below.pop_back();
     requestRedraw();
 }
 
@@ -83,6 +105,7 @@ void Machine::startTransport (bool fromStart)
 
 void Machine::buttonDown (const juce::String& id)
 {
+    retired.clear();
     {
         const Lock sl (sequencer.lock);
         handleButtonDown (id);
@@ -90,9 +113,30 @@ void Machine::buttonDown (const juce::String& id)
     requestRedraw();
 }
 
+void Machine::textInput (juce::juce_wchar c)
+{
+    {
+        const Lock sl (sequencer.lock);
+        if (screen) screen->onText (c);
+    }
+    requestRedraw();
+}
+
+void Machine::textBackspace()
+{
+    {
+        const Lock sl (sequencer.lock);
+        if (screen) screen->onBackspace();
+    }
+    requestRedraw();
+}
+
 void Machine::handleButtonDown (const juce::String& id)
 {
     const bool playing = sequencer.isPlaying();
+
+    if (id != "SHIFT" && screen != nullptr && screen->onButton (id))
+        return;
 
     if (id == "SHIFT") { shiftHeld = true; return; }
     if (id == "GO_TO") { goToHeld = true; sequencer.locate (0); return; }
@@ -293,7 +337,14 @@ void Machine::padDown (int pad, int velocity)
                 velocity = 127;
         }
         if (screen)
+        {
             screen->onPad (padIndex, note, velocity);
+            if (screen->capturesPads())
+            {
+                lcdDirty = true;
+                return; // the pad entered data, it does not play
+            }
+        }
     }
 
     sequencer.heldPadVelocity[(size_t) pad] = velocity;

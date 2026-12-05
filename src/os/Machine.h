@@ -37,6 +37,11 @@ public:
     bool isLatched (const juce::String& id) const; // keys shown pressed (ERASE latch)
     const LcdScreen& getLcd();   // redraws the current screen if needed
     bool isShiftHeld() const { return shiftHeld; }
+
+    // ---- typing names with the computer keyboard
+    bool wantsTextInput() const { return screen != nullptr && screen->wantsText(); }
+    void textInput (juce::juce_wchar c);
+    void textBackspace();
     std::function<void()> onStateChanged;
 
     Sampler& sampler;
@@ -57,6 +62,8 @@ public:
 
     void showMainScreen();
     void showScreen (std::unique_ptr<Screen> s);
+    void openWindow (std::unique_ptr<Screen> w);   // over the current screen
+    void closeWindow();                            // back to the screen below
     void requestRedraw() { lcdDirty = true; if (onStateChanged) onStateChanged(); }
 
 private:
@@ -68,6 +75,8 @@ private:
 
     juce::MidiMessageCollector& midiOut;
     std::unique_ptr<Screen> screen;
+    std::vector<std::unique_ptr<Screen>> below;    // screens under open windows
+    std::vector<std::unique_ptr<Screen>> retired;  // closed while running their own code
     LcdScreen lcd;
     bool lcdDirty = true;
     bool shiftHeld = false, goToHeld = false;

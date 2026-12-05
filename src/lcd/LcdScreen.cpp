@@ -34,9 +34,18 @@ void LcdScreen::text (int x, int y, const juce::String& s, bool inverted)
         // special glyphs used by the MPC screens
         static constexpr uint8_t quarterNote[lcdfont::glyphH] { 0x00, 0x04, 0x04, 0x04, 0x04, 0x1c, 0x3c, 0x18, 0x00, 0x00 };
         int code = (int) ch;
-        if (code != 0x2669 && (code < lcdfont::firstChar || code >= lcdfont::firstChar + lcdfont::numChars))
-            code = '?';
-        const auto& g = code == 0x2669 ? quarterNote : lcdfont::glyphs[code - lcdfont::firstChar];
+        const uint8_t* g = nullptr;
+        if (code == 0x2669)
+            g = quarterNote;
+        for (const auto& e : lcdfont::extraGlyphs) // Č Ć Ž Đ Š č ć ž đ š
+            if ((int) e.code == code)
+                g = e.rows;
+        if (g == nullptr)
+        {
+            if (code < lcdfont::firstChar || code >= lcdfont::firstChar + lcdfont::numChars)
+                code = '?';
+            g = lcdfont::glyphs[code - lcdfont::firstChar];
+        }
         for (int gy = 0; gy < lcdfont::glyphH; ++gy)
             for (int gx = 0; gx < lcdfont::glyphW; ++gx)
             {

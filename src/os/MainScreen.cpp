@@ -1,5 +1,6 @@
 #include "MainScreen.h"
 #include "Machine.h"
+#include "NameScreen.h"
 
 namespace rks
 {
@@ -146,7 +147,14 @@ void MainScreen::onFunction (int f)
 
 void MainScreen::onOpenWindow()
 {
-    // TODO: Sequence / Tempo Change / Time Correct / Count-Metronome / Track windows
+    // TODO: Tempo Change / Time Correct / Count-Metronome windows
+    auto& M = machine;
+    if (focus == 0)
+        M.openWindow (std::make_unique<NameScreen> (M, M.seq().used ? M.seq().name : juce::String ("Sequence") + two (M.sequencer.currentSeq + 1), 16,
+                                                    [&M] (const juce::String& n) { M.seq().name = n; M.seq().used = true; }));
+    else if (focus == 9)
+        M.openWindow (std::make_unique<NameScreen> (M, M.track().used ? M.track().name : juce::String ("Track") + two (M.sequencer.currentTrack + 1), 16,
+                                                    [&M] (const juce::String& n) { M.track().name = n; M.track().used = true; }));
 }
 
 void PlaceholderScreen::draw (LcdScreen& lcd)

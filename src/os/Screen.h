@@ -25,6 +25,17 @@ public:
     virtual void onDigit (int /*0..9*/) {}
     virtual void onEnter() {}
     virtual void onPad (int /*padIndex 0..63*/, int /*note*/, int /*velocity*/) {}
+    // a panel key, before the Machine's own handling; return true to consume it
+    virtual bool onButton (const juce::String& /*id*/) { return false; }
+    // naming screens: typed characters from the computer keyboard
+    virtual bool wantsText() const { return false; }
+    virtual void onText (juce::juce_wchar) {}
+    virtual void onBackspace() {}
+    // true: pads enter data (letters) instead of playing sounds
+    virtual bool capturesPads() const { return false; }
+
+    // a window opened over another screen draws that screen first
+    Screen* parent = nullptr;
 
 protected:
     Machine& machine;

@@ -42,7 +42,9 @@ target_sources(RKS2000XXL PRIVATE
     src/os/MainScreen.cpp
     src/os/Screen.cpp
     src/ui/Layout.cpp
-    src/ui/PanelComponent.cpp)
+    src/ui/PanelComponent.cpp
+    src/ui/PhysicalKeys.cpp
+    src/os/NameScreen.cpp)
 
 target_include_directories(RKS2000XXL PRIVATE src)
 

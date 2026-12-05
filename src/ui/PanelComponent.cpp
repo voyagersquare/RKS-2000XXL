@@ -1,4 +1,5 @@
 #include "PanelComponent.h"
+#include "PhysicalKeys.h"
 
 #include <BinaryData.h>
 
@@ -8,18 +9,34 @@ namespace
 {
 constexpr float wheelStepAngle = juce::MathConstants<float>::twoPi / 36.0f; // 10 degrees per DATA step
 
-struct PadKey { int pad; char key; };
-// computer keyboard -> pads, laid out like the 4x4 pad grid
-constexpr PadKey padKeys[] = {
-    { 12, '1' }, { 13, '2' }, { 14, '3' }, { 15, '4' },
-    { 8, 'q' },  { 9, 'w' },  { 10, 'e' }, { 11, 'r' },
-    { 4, 'a' },  { 5, 's' },  { 6, 'd' },  { 7, 'f' },
-    { 0, 'z' },  { 1, 'x' },  { 2, 'c' },  { 3, 'v' } };
+using namespace physkeys;
 
-bool keyDown (char c)
+struct PadKey { int pad; int scanCode; };
+// computer keyboard -> pads by physical key position, laid out like the 4x4 pad grid:
+//   1 2 3 4  -> PAD 13-16        (same keys on Croatian and English keyboards;
+//   Q W E R  -> PAD 9-12          the bottom-left key is Y on a Croatian keyboard
+//   A S D F  -> PAD 5-8           and Z on an English one)
+//   Y X C V  -> PAD 1-4
+constexpr PadKey padKeys[] = {
+    { 12, k1 }, { 13, k2 }, { 14, k3 }, { 15, k4 },
+    { 8, kQ },  { 9, kW },  { 10, kE }, { 11, kR },
+    { 4, kA },  { 5, kS },  { 6, kD },  { 7, kF },
+    { 0, kZ },  { 1, kX },  { 2, kC },  { 3, kV } };
+
+// keys right of the letters (Croatian letters on a Croatian keyboard)
+struct FnKey { int scanCode; const char* id; };
+constexpr FnKey fnKeys[] = {
+    { kLeftBracket,  "BANK_PREV" },   // Š
+    { kRightBracket, "BANK_NEXT" },   // Đ
+    { kSemicolon,    "FULL_LEVEL" },  // Č
+    { kApostrophe,   "16_LEVELS" },   // Ć
+    { kBackslash,    "UNDO_SEQ" } };  // Ž
+
+bool isOurKey (int sc)
 {
-    return juce::KeyPress::isKeyCurrentlyDown (c)
-        || juce::KeyPress::isKeyCurrentlyDown (juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) c));
+    for (const auto& pk : padKeys) if (pk.scanCode == sc) return true;
+    for (const auto& fk : fnKeys)  if (fk.scanCode == sc) return true;
+    return sc == kN;
 }
 } // namespace
 
@@ -355,6 +372,19 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
     };
 
     const int code = key.getKeyCode();
+
+    // naming (sequence / track names): type with the computer keyboard, Croatian letters too
+    if (machine.wantsTextInput())
+    {
+        const auto c = key.getTextCharacter();
+        if (c >= 32 && c != 127 && ! key.getModifiers().isCtrlDown() && code != juce::KeyPress::tabKey)
+        {
+            machine.textInput (c);
+            repaint();
+            return true;
+        }
+    }
+
     if (code == juce::KeyPress::leftKey)   return press ("CURSOR_LEFT");
     if (code == juce::KeyPress::rightKey)  return press ("CURSOR_RIGHT");
     if (code == juce::KeyPress::upKey)     return press ("CURSOR_UP");
@@ -366,7 +396,12 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
     if (code == juce::KeyPress::F9Key)     return press ("REC");
     if (code == juce::KeyPress::F10Key)    return press ("OVERDUB");
     if (code == juce::KeyPress::F11Key)    return press ("UNDO_SEQ");
-    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return true; // ERASE (held)
+    if (code == juce::KeyPress::deleteKey) return true; // ERASE (held), handled in keyStateChanged
+    if (code == juce::KeyPress::backspaceKey)
+    {
+        if (machine.wantsTextInput()) { machine.textBackspace(); repaint(); }
+        return true;                                    // outside of naming: ERASE (held)
+    }
     if (code == juce::KeyPress::homeKey)   return press ("PLAY_START");
     if (code == juce::KeyPress::tabKey)    return press ("OPEN_WINDOW");
     if (code == juce::KeyPress::pageUpKey || key.getTextCharacter() == '+')   { machine.dataWheel (1);  wheelAngle += wheelStepAngle; repaint(); return true; }
@@ -378,12 +413,13 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
         if (code == juce::KeyPress::numberPad0 + i)
             return press ("NUM" + juce::String (i));
 
-    const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
-    if (ch == 'n')
-        return true; // NOTE REPEAT (held), handled in keyStateChanged
-    for (const auto& pk : padKeys)
-        if (ch == (juce::juce_wchar) pk.key)
-            return true; // handled in keyStateChanged (needs key up as well)
+    // pads, N and the Š Đ Č Ć Ž keys are handled in keyStateChanged (they need key up too)
+    for (int sc : { (int) k1, (int) k2, (int) k3, (int) k4, (int) kQ, (int) kW, (int) kE, (int) kR,
+                    (int) kA, (int) kS, (int) kD, (int) kF, (int) kZ, (int) kX, (int) kC, (int) kV,
+                    (int) kN, (int) kLeftBracket, (int) kRightBracket, (int) kSemicolon,
+                    (int) kApostrophe, (int) kBackslash })
+        if (isOurKey (sc) && physkeys::isDown (sc))
+            return true;
     return false;
 }
 
@@ -402,13 +438,41 @@ bool PanelComponent::keyStateChanged (bool)
         else      { pressedButtons.erase (id == "ERASE_KEY" ? "ERASE" : id); machine.buttonUp (id); }
         repaint();
     };
-    holdKey (keyDown ('n'), repeatKeyDown, "TAP_TEMPO");
+    // while a name is being typed, letter keys type letters instead of playing pads
+    const bool typing = machine.wantsTextInput();
+
+    holdKey (! typing && physkeys::isDown (kN), repeatKeyDown, "TAP_TEMPO");
     holdKey (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::deleteKey)
-                 || juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::backspaceKey), eraseKeyDown, "ERASE_KEY");
+                 || (! typing && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::backspaceKey)), eraseKeyDown, "ERASE_KEY");
+
+    // Š Đ Č Ć Ž: one press = one button press
+    for (const auto& fk : fnKeys)
+    {
+        const bool down = ! typing && physkeys::isDown (fk.scanCode);
+        bool& was = fnKeysDown[fk.scanCode];
+        if (down == was)
+            continue;
+        was = down;
+        handled = true;
+        if (! down)
+            continue;
+        juce::String id (fk.id);
+        if (id == "BANK_PREV" || id == "BANK_NEXT")
+        {
+            const int bank = juce::jlimit (0, 3, machine.padBank + (id == "BANK_NEXT" ? 1 : -1));
+            id = "BANK_" + juce::String::charToString ((juce::juce_wchar) ('A' + bank));
+        }
+        pressedButtons.insert (id);
+        machine.buttonDown (id);
+        machine.buttonUp (id);
+        juce::Component::SafePointer<PanelComponent> safe (this);
+        juce::Timer::callAfterDelay (120, [safe, id] { if (safe) { safe->pressedButtons.erase (id); safe->repaint(); } });
+        repaint();
+    }
 
     for (const auto& pk : padKeys)
     {
-        const bool down = keyDown (pk.key);
+        const bool down = ! typing && physkeys::isDown (pk.scanCode);
         bool& was = padKeysDown[pk.pad];
         if (down != was)
         {
@@ -428,6 +492,17 @@ bool PanelComponent::keyStateChanged (bool)
         }
     }
     return handled;
+}
+
+void PanelComponent::focusLost (FocusChangeType)
+{
+    // release everything that was held on the computer keyboard
+    for (auto& [pad, down] : padKeysDown)
+        if (down) { down = false; pressedPads.erase (pad); machine.padUp (pad); }
+    if (repeatKeyDown) { repeatKeyDown = false; pressedButtons.erase ("TAP_TEMPO"); machine.buttonUp ("TAP_TEMPO"); }
+    if (eraseKeyDown)  { eraseKeyDown = false; pressedButtons.erase ("ERASE"); machine.buttonUp ("ERASE_KEY"); }
+    for (auto& [sc, down] : fnKeysDown) down = false;
+    repaint();
 }
 
 void PanelComponent::modifierKeysChanged (const juce::ModifierKeys& mods)

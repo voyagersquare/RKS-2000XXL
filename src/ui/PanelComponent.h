@@ -29,6 +29,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     void modifierKeysChanged (const juce::ModifierKeys&) override;
+    void focusLost (FocusChangeType) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -70,6 +71,7 @@ private:
     bool shiftKeyDown = false;
     std::vector<bool> lastLeds;
     bool repeatKeyDown = false, eraseKeyDown = false;
+    std::map<int, bool> fnKeysDown;
 };
 
 } // namespace rks

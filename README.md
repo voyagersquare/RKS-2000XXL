@@ -116,6 +116,12 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   automatski OVERDUB u petlji, produživanje taktova pri snimanju bez petlje, NOTE REPEAT,
   ERASE u stvarnom vremenu, UNDO SEQ, STEP < > (SHIFT = prethodni/sljedeći događaj), BAR << >> (SHIFT = početak/kraj),
   Velo% i ON:YES/NO po tracku, S:DRUM1–4 po tracku, MIDI OUT A/B po tracku.
+- **STEP EDIT** (F1 na glavnom ekranu): događaji na poziciji Now:, uređivanje N/Tun/D/V kotačem,
+  unos nota padovima korak po korak (Auto step increment, trajanje AS PLAYED ili TC VALUE %),
+  TC, COPY, DELETE, INSERT, PASTE, PLAY; OPEN WINDOW = Step Edit Options.
+- **EDIT** (F2): EVENTS (COPY / DURATION / VELOCITY), BARS (umetanje kopije taktova),
+  TrMOVE (premještanje tracka), USER (postavke novih sekvenci).
+- **TRACK MUTE**, **SOLO**, **NEXT SEQ** (ulančavanje, SUDDEN, PAD), **Timing Correct** prozor sa swingom.
 - **v0.3:** izbornik Datoteka, projekti (.rksp), ASIO, MIDI postavke, SAMPLE ekran (sampling s ulaza
   ili sa zvuka PC-a, KEEP or RETRY), prozor za imena, hrvatski raspored tipkovnice i slova Č Ć Ž Đ Š na LCD-u.
 

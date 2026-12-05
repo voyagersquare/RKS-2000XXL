@@ -112,6 +112,22 @@ void Machine::resetAfterLoad()
     requestRedraw();
 }
 
+juce::String Machine::noteLabel (int note)
+{
+    auto& pgm = sampler.getProgram (sampler.drumProgram (track().drum));
+    for (int i = 0; i < numPads; ++i)
+        if (pgm.padNote[(size_t) i] == note)
+            return juce::String (note) + "/" + juce::String::charToString ((juce::juce_wchar) ('A' + i / 16))
+                   + juce::String (i % 16 + 1).paddedLeft ('0', 2);
+    return juce::String (note) + "/---";
+}
+
+void Machine::auditionNote (int note, int velocity, int lengthMs)
+{
+    sendNote (note, velocity, true);
+    juce::Timer::callAfterDelay (lengthMs, [this, note] { sendNote (note, 0, false); });
+}
+
 void Machine::takeUndoSnapshot()
 {
     undoSnapshot = seq();
@@ -396,6 +412,11 @@ void Machine::padDown (int pad, int velocity)
 
 void Machine::padUp (int pad)
 {
+    {
+        const Lock sl (sequencer.lock);
+        if (screen)
+            screen->onPadUp (padBank * 16 + pad);
+    }
     sequencer.heldPadNote[(size_t) pad] = -1;
     auto it = heldPadNotes.find (pad);
     if (it != heldPadNotes.end())

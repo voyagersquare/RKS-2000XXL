@@ -52,6 +52,10 @@ public:
     // after a new project was made or loaded: main screen, no undo, transport stopped
     void resetAfterLoad();
     void takeUndoSnapshot();   // UNDO SEQ restores the sequence as it is now
+    // "38/A06": note number and the first pad of the current track's program playing it
+    juce::String noteLabel (int note);
+    // plays a note on the current track's drum (step edit PLAY, auditions)
+    void auditionNote (int note, int velocity, int lengthMs = 300);
     // the window shows the SAMPLE screen etc. on request (File menu)
     void openModeScreen (int digit) { { const juce::SpinLock::ScopedLockType sl (sequencer.lock); openMode (digit); } requestRedraw(); }
 

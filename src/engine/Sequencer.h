@@ -62,6 +62,16 @@ public:
     Track& track() { return seq().tracks[(size_t) currentTrack]; }
     double tempo() const { return masterTempo ? masterTempoValue : sequences[(size_t) currentSeq].tempo; }
 
+    // EDIT > USER: settings a sequence gets when it is first recorded into
+    // (tempo, Tsig, Loop, Bars; track 1's S:, MIDI channel, Velo%, Pgm for every track)
+    Sequence userDefaults;
+    void applyUserDefaults(); // to every unused sequence
+
+    // step edit options
+    bool autoStepIncrement = true;
+    bool durationAsPlayed = true;   // false: TC VALUE
+    int durationTcPercent = 100;    // of the Timing grid
+
     // ---- transport (message thread, with `lock` held)
     void play (bool fromStart, RecMode mode = RecMode::none);
     void stop();
@@ -70,7 +80,7 @@ public:
     bool isPlaying() const { return playing.load(); }
     bool isCountingIn() const { return countInLeft.load() > 0; }
     int64_t getTick() const { return tick.load(); }
-    void locate (int64_t t) { pendingLocate.store (t); }
+    void locate (int64_t t) { pendingLocate.store (t); if (! playing.load()) tick.store (juce::jmax<int64_t> (0, t)); }
     juce::String positionString(); // "001.01.00"
 
     // live performance helpers (message thread)

@@ -25,6 +25,7 @@ public:
     virtual void onDigit (int /*0..9*/) {}
     virtual void onEnter() {}
     virtual void onPad (int /*padIndex 0..63*/, int /*note*/, int /*velocity*/) {}
+    virtual void onPadUp (int /*padIndex 0..63*/) {}
     // a panel key, before the Machine's own handling; return true to consume it
     virtual bool onButton (const juce::String& /*id*/) { return false; }
     // naming screens: typed characters from the computer keyboard

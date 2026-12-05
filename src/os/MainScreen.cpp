@@ -2,6 +2,8 @@
 #include "Machine.h"
 #include "NameScreen.h"
 #include "SequencerScreens.h"
+#include "StepEditScreen.h"
+#include "EditSequenceScreen.h"
 
 namespace rks
 {
@@ -150,8 +152,8 @@ void MainScreen::onFunction (int f)
     {
         case 5: machine.sequencer.currentTrack = juce::jmax (0, machine.sequencer.currentTrack - 1); break;
         case 6: machine.sequencer.currentTrack = juce::jmin (63, machine.sequencer.currentTrack + 1); break;
-        case 1: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "STEP EDIT")); return;
-        case 2: machine.showScreen (std::make_unique<PlaceholderScreen> (machine, "EDIT SEQUENCE")); return;
+        case 1: machine.showScreen (std::make_unique<StepEditScreen> (machine)); return;
+        case 2: machine.showScreen (std::make_unique<EditSequenceScreen> (machine)); return;
         case 3: machine.track().on = ! machine.track().on; break;   // mute / unmute the current track
         case 4:                                                      // solo the current track
             machine.sequencer.soloTrack = machine.sequencer.soloTrack == machine.sequencer.currentTrack ? -1 : machine.sequencer.currentTrack;

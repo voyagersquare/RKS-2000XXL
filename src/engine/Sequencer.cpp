@@ -24,6 +24,22 @@ int64_t Sequencer::correctTick (int64_t tick, int timingIndex, int swingPercent,
     return juce::jmax<int64_t> (0, q + shiftTicks);
 }
 
+void Sequencer::applyUserDefaults()
+{
+    const auto& d = userDefaults;
+    for (auto& s : sequences)
+    {
+        if (s.used)
+            continue;
+        s.tempo = d.tempo; s.tsigNum = d.tsigNum; s.tsigDen = d.tsigDen; s.loop = d.loop; s.bars = d.bars;
+        for (auto& t : s.tracks)
+        {
+            t.drum = d.tracks[0].drum; t.midiOut = d.tracks[0].midiOut;
+            t.veloRatio = d.tracks[0].veloRatio; t.programChange = d.tracks[0].programChange;
+        }
+    }
+}
+
 Sequence Sequencer::blankSequence (int index)
 {
     Sequence sq;

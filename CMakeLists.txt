@@ -47,6 +47,8 @@ target_sources(RKS2000XXL PRIVATE
     src/os/NameScreen.cpp
     src/os/SampleScreen.cpp
     src/os/SequencerScreens.cpp
+    src/os/StepEditScreen.cpp
+    src/os/EditSequenceScreen.cpp
     src/os/Project.cpp
     src/engine/Recorder.cpp
     src/engine/LoopbackCapture.cpp)

@@ -37,6 +37,14 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     set->setAttribute ("count", sq.count);
     set->setAttribute ("countIn", sq.countIn);
     set->setAttribute ("swing", sq.swing);
+    {
+        const auto& d = sq.userDefaults;
+        auto* u = set->createNewChildElement ("USERDEFAULTS");
+        u->setAttribute ("tempo", d.tempo); u->setAttribute ("tsigNum", d.tsigNum); u->setAttribute ("tsigDen", d.tsigDen);
+        u->setAttribute ("loop", d.loop); u->setAttribute ("bars", d.bars);
+        u->setAttribute ("drum", d.tracks[0].drum); u->setAttribute ("midiOut", d.tracks[0].midiOut);
+        u->setAttribute ("velo", d.tracks[0].veloRatio); u->setAttribute ("pgmChange", d.tracks[0].programChange);
+    }
     set->setAttribute ("shiftEarlier", sq.shiftEarlier);
     set->setAttribute ("shiftAmount", sq.shiftAmount);
 
@@ -115,7 +123,11 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
             juce::String ev;
             ev.preallocateBytes (tr.events.size() * 16);
             for (const auto& e : tr.events)
-                ev << juce::String (e.tick) << ',' << e.note << ',' << e.velocity << ',' << juce::jmax (1, e.duration) << ';';
+                {
+                ev << juce::String (e.tick) << ',' << e.note << ',' << e.velocity << ',' << juce::jmax (1, e.duration);
+                if (e.tune != 0) ev << ',' << e.tune;
+                ev << ';';
+            }
             te->addTextElement (ev);
         }
     }
@@ -291,6 +303,7 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                     e.note = juce::jlimit (0, 127, f[1].getIntValue());
                     e.velocity = juce::jlimit (1, 127, f[2].getIntValue());
                     e.duration = juce::jmax (1, f[3].getIntValue());
+                    e.tune = f.size() > 4 ? juce::jlimit (-120, 120, f[4].getIntValue()) : 0;
                     tr.events.push_back (e);
                 }
                 std::stable_sort (tr.events.begin(), tr.events.end(),
@@ -340,6 +353,20 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         sequencer.count = getBool (*set, "count", false);
         sequencer.countIn = getBool (*set, "countIn", true);
         sequencer.swing = juce::jlimit (50, 75, set->getIntAttribute ("swing", 50));
+        if (auto* u = set->getChildByName ("USERDEFAULTS"))
+        {
+            auto& d = sequencer.userDefaults;
+            d.tempo = juce::jlimit (30.0, 300.0, u->getDoubleAttribute ("tempo", 120.0));
+            d.tsigNum = juce::jlimit (1, 32, u->getIntAttribute ("tsigNum", 4));
+            d.tsigDen = juce::jlimit (1, 32, u->getIntAttribute ("tsigDen", 4));
+            d.loop = getBool (*u, "loop", true);
+            d.bars = juce::jlimit (1, 999, u->getIntAttribute ("bars", 2));
+            d.tracks[0].drum = juce::jlimit (0, 3, u->getIntAttribute ("drum", 0));
+            d.tracks[0].midiOut = juce::jlimit (0, 32, u->getIntAttribute ("midiOut", 0));
+            d.tracks[0].veloRatio = juce::jlimit (1, 200, u->getIntAttribute ("velo", 100));
+            d.tracks[0].programChange = juce::jlimit (0, 128, u->getIntAttribute ("pgmChange", 0));
+            sequencer.applyUserDefaults();
+        }
         sequencer.shiftEarlier = getBool (*set, "shiftEarlier", true);
         sequencer.shiftAmount = juce::jlimit (0, 24, set->getIntAttribute ("shiftAmount", 0));
     }

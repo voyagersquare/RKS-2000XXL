@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(RKS2000XXL VERSION 0.1.0 LANGUAGES C CXX)
+project(RKS2000XXL VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,7 +44,11 @@ target_sources(RKS2000XXL PRIVATE
     src/ui/Layout.cpp
     src/ui/PanelComponent.cpp
     src/ui/PhysicalKeys.cpp
-    src/os/NameScreen.cpp)
+    src/os/NameScreen.cpp
+    src/os/SampleScreen.cpp
+    src/os/Project.cpp
+    src/engine/Recorder.cpp
+    src/engine/LoopbackCapture.cpp)
 
 target_include_directories(RKS2000XXL PRIVATE src)
 
@@ -59,6 +63,19 @@ target_compile_definitions(RKS2000XXL PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:RKS2000XXL,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:RKS2000XXL,JUCE_VERSION>"
     JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+# ASIO (Windows): give the folder of the Steinberg ASIO SDK (the one that contains
+# common/iasiodrv.h) with -DRKS_ASIO_SDK_DIR=...; the GitHub build downloads it.
+set(RKS_ASIO_SDK_DIR "" CACHE PATH "Path to the Steinberg ASIO SDK (optional, Windows)")
+if(WIN32 AND RKS_ASIO_SDK_DIR)
+    if(EXISTS "${RKS_ASIO_SDK_DIR}/common/iasiodrv.h")
+        message(STATUS "ASIO support: ${RKS_ASIO_SDK_DIR}")
+        target_include_directories(RKS2000XXL PRIVATE "${RKS_ASIO_SDK_DIR}/common")
+        target_compile_definitions(RKS2000XXL PRIVATE JUCE_ASIO=1)
+    else()
+        message(WARNING "RKS_ASIO_SDK_DIR has no common/iasiodrv.h: building without ASIO")
+    endif()
+endif()
 
 target_link_libraries(RKS2000XXL
     PRIVATE
@@ -78,3 +95,11 @@ target_sources(RKSTests PRIVATE tests/SequencerTest.cpp src/engine/Sequencer.cpp
 target_include_directories(RKSTests PRIVATE src)
 target_compile_definitions(RKSTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(RKSTests PRIVATE juce::juce_audio_basics PUBLIC juce::juce_recommended_config_flags)
+
+juce_add_console_app(RKSEngineTests PRODUCT_NAME "RKSEngineTests")
+target_sources(RKSEngineTests PRIVATE tests/EngineTest.cpp
+    src/engine/Sampler.cpp src/engine/Voice.cpp src/engine/Sequencer.cpp
+    src/engine/Recorder.cpp src/engine/LoopbackCapture.cpp src/os/Project.cpp)
+target_include_directories(RKSEngineTests PRIVATE src)
+target_compile_definitions(RKSEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(RKSEngineTests PRIVATE juce::juce_audio_formats PUBLIC juce::juce_recommended_config_flags)

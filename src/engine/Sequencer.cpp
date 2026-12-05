@@ -33,6 +33,8 @@ void Sequencer::prepare (double sampleRate, int maxBlockSize)
     rate = sampleRate;
     clickBuf.setSize (1, juce::jmax (maxBlockSize, 4096) * 2);
     outBuf.ensureSize (8192);
+    portBuf[0].ensureSize (4096);
+    portBuf[1].ensureSize (4096);
 }
 
 // ------------------------------------------------------------------ transport
@@ -78,16 +80,31 @@ juce::String Sequencer::positionString()
 }
 
 // ------------------------------------------------------------------ audio thread
-void Sequencer::addOff (int64_t offTick, int note, int channel)
+void Sequencer::addOff (int64_t offTick, int note, int channel, int port)
 {
     if (offs.size() < offs.capacity())
-        offs.push_back ({ offTick, note, channel });
+        offs.push_back ({ offTick, note, channel, port });
+}
+
+void Sequencer::emit (int port, const juce::MidiMessage& m, int samplePos)
+{
+    (port == 0 ? outBuf : portBuf[(port - 1) & 1]).addEvent (m, samplePos);
+}
+
+void Sequencer::emitToTrackOut (const Track& tr, const juce::MidiMessage& m, int samplePos)
+{
+    // MIDI OUT: channel 1..16 = port A, 17..32 = port B
+    if (tr.midiOut <= 0)
+        return;
+    auto out = m;
+    out.setChannel ((tr.midiOut - 1) % 16 + 1);
+    portBuf[tr.midiOut > 16 ? 1 : 0].addEvent (out, samplePos);
 }
 
 void Sequencer::flushOffs (int samplePos)
 {
     for (const auto& o : offs)
-        outBuf.addEvent (juce::MidiMessage::noteOff (o.channel, o.note), samplePos);
+        emit (o.port, juce::MidiMessage::noteOff (o.channel, o.note), samplePos);
     offs.clear();
 }
 
@@ -145,12 +162,14 @@ void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence&
     if (m.isNoteOn())
     {
         outBuf.addEvent (juce::MidiMessage::noteOn (ch, m.getNoteNumber(), m.getVelocity()), samplePos);
+        emitToTrackOut (tr, m, samplePos);
         if (recording && ! eraseHeld.load())
             recordNoteOn (sq, m.getNoteNumber(), m.getVelocity());
     }
     else if (m.isNoteOff())
     {
         outBuf.addEvent (juce::MidiMessage::noteOff (ch, m.getNoteNumber()), samplePos);
+        emitToTrackOut (tr, m, samplePos);
         recordNoteOff (sq, m.getNoteNumber());
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff())
@@ -167,7 +186,7 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
     {
         if (offs[i].tick <= t)
         {
-            outBuf.addEvent (juce::MidiMessage::noteOff (offs[i].channel, offs[i].note), samplePos);
+            emit (offs[i].port, juce::MidiMessage::noteOff (offs[i].channel, offs[i].note), samplePos);
             offs[i] = offs.back();
             offs.pop_back();
         }
@@ -219,8 +238,15 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
             if (it->pass >= pass && ti == currentTrack && mode != RecMode::none)
                 continue; // just recorded in this pass: it was already heard live
             const int vel = juce::jlimit (1, 127, it->velocity * tr.veloRatio / 100);
+            const int64_t off = t + juce::jmax (1, it->duration < 0 ? 24 : it->duration);
             outBuf.addEvent (juce::MidiMessage::noteOn (tr.drum + 1, it->note, (juce::uint8) vel), samplePos);
-            addOff (t + juce::jmax (1, it->duration < 0 ? 24 : it->duration), it->note, tr.drum + 1);
+            addOff (off, it->note, tr.drum + 1);
+            if (tr.midiOut > 0)
+            {
+                const int ch = (tr.midiOut - 1) % 16 + 1, port = tr.midiOut > 16 ? 2 : 1;
+                emit (port, juce::MidiMessage::noteOn (ch, it->note, (juce::uint8) vel), samplePos);
+                addOff (off, it->note, ch, port);
+            }
         }
     }
 
@@ -251,6 +277,8 @@ void Sequencer::process (juce::MidiBuffer& midi, int n)
     clickBufLen = juce::jmin (n, clickBuf.getNumSamples());
     clickBuf.clear (0, 0, clickBufLen);
     outBuf.clear();
+    portBuf[0].clear();
+    portBuf[1].clear();
 
     const juce::SpinLock::ScopedLockType sl (lock);
     auto& sq = sequences[(size_t) currentSeq];

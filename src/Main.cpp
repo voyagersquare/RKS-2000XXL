@@ -5,6 +5,20 @@
 namespace rks
 {
 
+// keeps the panel's proportions while resizing; the menu bar is not part of the panel
+struct PanelConstrainer : public juce::ComponentBoundsConstrainer
+{
+    int extraHeight = 0;
+
+    void checkBounds (juce::Rectangle<int>& b, const juce::Rectangle<int>& previous, const juce::Rectangle<int>& limits,
+                      bool top, bool left, bool bottom, bool right) override
+    {
+        auto inner = b.withTrimmedTop (extraHeight);
+        ComponentBoundsConstrainer::checkBounds (inner, previous.withTrimmedTop (extraHeight), limits, top, left, bottom, right);
+        b = inner.withTrimmedTop (-extraHeight);
+    }
+};
+
 class MainWindow : public juce::DocumentWindow
 {
 public:
@@ -13,20 +27,30 @@ public:
     {
         setUsingNativeTitleBar (true);
         auto* content = new MainComponent();
+        mainComponent = content;
         setContentOwned (content, true);
-        setResizable (true, true);
+        setMenuBar (content, menuBarHeight);
+        content->onTitleChanged = [this] (const juce::String& t) { setName (t); };
 
         // keep the panel's proportions; start at ~90 % of the screen height
         const float aspect = content->getAspectRatio();
-        getConstrainer()->setFixedAspectRatio (aspect);
-        setResizeLimits (600, (int) (600 / aspect), 4000, (int) (4000 / aspect));
+        constrainer.extraHeight = menuBarHeight;
+        constrainer.setFixedAspectRatio (aspect);
+        constrainer.setSizeLimits (600, (int) (600 / aspect), 4000, (int) (4000 / aspect));
+        setConstrainer (&constrainer);
+        setResizable (true, true);
 
         const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds;
         int h = (int) (area.getHeight() * 0.9);
         int w = (int) (h * aspect);
         if (w > area.getWidth() * 0.95) { w = (int) (area.getWidth() * 0.95); h = (int) (w / aspect); }
-        centreWithSize (w, h);
+        centreWithSize (w, h + menuBarHeight);
         setVisible (true);
+    }
+
+    ~MainWindow() override
+    {
+        setMenuBar (nullptr);
     }
 
     void closeButtonPressed() override
@@ -34,7 +58,13 @@ public:
         juce::JUCEApplication::getInstance()->systemRequestedQuit();
     }
 
+    void requestQuit() { mainComponent->quitRequested(); }
+
 private:
+    static constexpr int menuBarHeight = 24;
+    MainComponent* mainComponent = nullptr;
+    PanelConstrainer constrainer;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
 };
 
@@ -47,7 +77,12 @@ public:
 
     void initialise (const juce::String&) override { window = std::make_unique<MainWindow> (getApplicationName()); }
     void shutdown() override { window = nullptr; }
-    void systemRequestedQuit() override { quit(); }
+    void systemRequestedQuit() override
+    {
+        // unsaved changes are offered for saving first
+        if (window != nullptr) window->requestQuit();
+        else quit();
+    }
 
 private:
     std::unique_ptr<MainWindow> window;

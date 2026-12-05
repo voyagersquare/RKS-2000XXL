@@ -1,0 +1,196 @@
+// Headless tests: project files (save -> load gives back the same machine) and sampling
+// (threshold, pre-record, time, stop).
+// Build target: RKSEngineTests (run it; exit code 0 = all passed).
+
+#include "engine/Recorder.h"
+#include "os/Project.h"
+
+#include <iostream>
+
+using namespace rks;
+
+static int failures = 0;
+#define CHECK(cond) do { if (! (cond)) { ++failures; std::cerr << "FAILED line " << __LINE__ << ": " #cond "\n"; } } while (0)
+
+namespace
+{
+Sample sine (int frames, int channels, double rate)
+{
+    Sample s;
+    s.name = "sine";
+    s.sampleRate = rate;
+    s.data.setSize (channels, frames);
+    for (int c = 0; c < channels; ++c)
+        for (int i = 0; i < frames; ++i)
+            s.data.setSample (c, i, 0.5f * (float) std::sin (i * 0.05 * (c + 1)));
+    s.end = frames;
+    return s;
+}
+
+void testProject()
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    Sampler sampler;
+    Sequencer seq;
+    auto s = sine (3000, 2, 44100.0);
+    s.name = juce::String::fromUTF8 ("Kick Čžš");
+    s.start = 100;
+    s.tune = -15;
+    const int idx = sampler.addSound (std::move (s));
+    CHECK (idx == 0);
+    sampler.addSound (sine (500, 1, 22050.0));
+
+    auto& pgm = sampler.getProgram (0);
+    pgm.name = "MojKit";
+    pgm.forNote (37)->sampleIndex = 0;
+    pgm.forNote (37)->filterFreq = 42;
+    pgm.forNote (36)->sampleIndex = 1;
+    pgm.forNote (36)->muteGroup = 3;
+    pgm.padNote[5] = 60;
+    sampler.addProgram ("Drugi");
+    sampler.drumProgram (2) = 1;
+
+    {
+        const juce::SpinLock::ScopedLockType sl (seq.lock);
+        auto& sq = seq.sequences[4];
+        sq.used = true;
+        sq.name = juce::String::fromUTF8 ("Groove Đ");
+        sq.tempo = 93.5;
+        sq.bars = 4;
+        sq.tracks[2].used = true;
+        sq.tracks[2].name = "Bubanj";
+        sq.tracks[2].midiOut = 18;
+        sq.tracks[2].insert ({ 0, 37, 100, 24, 0 });
+        sq.tracks[2].insert ({ 96, 36, 80, 12, 0 });
+        seq.currentSeq = 4;
+        seq.timingIndex = 5;
+        seq.count = true;
+    }
+    juce::int64 before;
+    {
+        const juce::SpinLock::ScopedLockType sl (seq.lock);
+        before = project::fingerprint (sampler, seq);
+    }
+
+    juce::TemporaryFile tf (juce::String (project::extension));
+    const auto saved = project::save (tf.getFile(), sampler, seq);
+    CHECK (saved.wasOk());
+    CHECK (tf.getFile().getSize() > 1000);
+
+    Sampler s2;
+    Sequencer q2;
+    const auto loaded = project::load (tf.getFile(), s2, q2, formats);
+    CHECK (loaded.wasOk());
+    {
+        const juce::SpinLock::ScopedLockType sl (q2.lock);
+        CHECK (project::fingerprint (s2, q2) == before);
+        CHECK (q2.currentSeq == 4);
+        CHECK (q2.sequences[4].name == juce::String::fromUTF8 ("Groove Đ"));
+        CHECK (q2.sequences[4].tracks[2].events.size() == 2);
+        CHECK (q2.sequences[4].tracks[2].midiOut == 18);
+        CHECK (q2.count);
+    }
+    CHECK (s2.getNumSounds() == 2);
+    if (auto a = s2.getSound (0))
+    {
+        CHECK (a->name == juce::String::fromUTF8 ("Kick Čžš"));
+        CHECK (a->numFrames() == 3000);
+        CHECK (a->isStereo());
+        CHECK (a->start == 100);
+        CHECK (a->tune == -15);
+        CHECK (std::abs (a->data.getSample (1, 1234) - 0.5f * (float) std::sin (1234 * 0.1)) < 1.0e-4f); // 24-bit
+    }
+    if (auto b = s2.getSound (1))
+        CHECK (b->sampleRate == 22050.0);
+    CHECK (s2.getNumPrograms() == 3); // 2 default + "Drugi"
+    CHECK (s2.getProgram (2).name == "Drugi");
+    CHECK (s2.getProgram (0).forNote (37)->filterFreq == 42);
+    CHECK (s2.getProgram (0).forNote (36)->muteGroup == 3);
+    CHECK (s2.getProgram (0).padNote[5] == 60);
+    CHECK (s2.drumProgram (2) == 1);
+
+    // a file that is not a project leaves the machine untouched
+    juce::TemporaryFile bad (".rksp");
+    bad.getFile().replaceWithText ("not a zip");
+    CHECK (project::load (bad.getFile(), s2, q2, formats).failed());
+    CHECK (s2.getNumSounds() == 2);
+}
+
+void testRecorder()
+{
+    constexpr double sr = 48000.0;
+    constexpr int block = 480;
+    Recorder r;
+    r.prepare (sr);
+    r.thresholdDb = -20;   // 0.1
+    r.prerecMs = 10;       // 480 frames
+    r.timeSeconds = 0.1;   // 4800 frames
+    r.mode = (int) Recorder::Mode::stereo;
+
+    std::vector<float> l (block), rr (block);
+    const float* in[2] = { l.data(), rr.data() };
+    auto feed = [&] (float level)
+    {
+        for (int i = 0; i < block; ++i) { l[(size_t) i] = level * (i % 2 ? 1.0f : -1.0f); rr[(size_t) i] = level * 0.5f; }
+        r.process (in, 2, block);
+    };
+
+    CHECK (r.arm());
+    CHECK (r.getState() == Recorder::State::waiting);
+    for (int b = 0; b < 5; ++b) feed (0.01f);           // below the threshold
+    CHECK (r.getState() == Recorder::State::waiting);
+    feed (0.5f);                                          // starts here
+    CHECK (r.getState() == Recorder::State::recording);
+    for (int b = 0; b < 20; ++b) feed (0.5f);
+    CHECK (r.getState() == Recorder::State::finished);
+    auto s = r.takeResult();
+    CHECK (s.has_value());
+    if (s)
+    {
+        CHECK (s->numFrames() == 480 + 4800);
+        CHECK (s->start == 480);
+        CHECK (std::abs (s->data.getSample (0, 479)) < 0.02f);   // pre-record: the quiet part
+        CHECK (std::abs (s->data.getSample (0, 480)) > 0.4f);    // threshold crossing
+        CHECK (s->isStereo());
+    }
+    CHECK (r.getState() == Recorder::State::idle);
+
+    // mono R, threshold -64 = starts at once, STOP ends early
+    r.mode = (int) Recorder::Mode::monoR;
+    r.thresholdDb = -64;
+    r.prerecMs = 0;
+    r.timeSeconds = 10.0;
+    CHECK (r.arm());
+    feed (0.2f);
+    CHECK (r.getState() == Recorder::State::recording);
+    feed (0.2f);
+    r.stopNow();
+    feed (0.2f);
+    CHECK (r.getState() == Recorder::State::finished);
+    s = r.takeResult();
+    if (s)
+    {
+        CHECK (! s->isStereo());
+        CHECK (s->numFrames() > block && s->numFrames() <= 3 * block);
+        CHECK (std::abs (s->data.getSample (0, 10) - 0.1f) < 1.0e-6f); // the right input
+    }
+
+    // cancel while waiting
+    r.thresholdDb = -10;
+    CHECK (r.arm());
+    feed (0.0f);
+    r.cancel();
+    CHECK (r.getState() == Recorder::State::idle);
+}
+} // namespace
+
+int main()
+{
+    testProject();
+    testRecorder();
+    if (failures == 0)
+        std::cout << "All engine tests passed\n";
+    return failures == 0 ? 0 : 1;
+}

@@ -19,6 +19,7 @@ public:
     static constexpr int numDrums = 4;
     static constexpr int maxSounds = 256;
     static constexpr int maxPrograms = 24;
+    static constexpr int previewNote = -1;   // marks the audition voice
 
     Sampler();
 
@@ -30,8 +31,16 @@ public:
     int addSound (Sample s);                         // returns index or -1 when memory is full
     SamplePtr getSound (int index) const;
     int getNumSounds() const;
-    Program& getProgram (int index) { return *programs[(size_t) index]; }
-    int getNumPrograms() const { return (int) programs.size(); }
+    Program& getProgram (int index) { return *programs[(size_t) juce::jlimit (0, maxPrograms - 1, index)]; }
+    int getNumPrograms() const { return numPrograms.load(); }
+    int addProgram (const juce::String& name);       // -1 when all 24 are used
+    void setNumPrograms (int n) { numPrograms = juce::jlimit (1, maxPrograms, n); }
+
+    // empties sound memory and resets the programs (new project / before loading one)
+    void clearAll();
+    // audition a sound (KEEP or RETRY window, sound editing)
+    void preview (SamplePtr s);
+    void stopPreview() { stopPreviewPending = true; }
     std::atomic<int>& drumProgram (int drum) { return drumPrograms[(size_t) drum]; }
 
     std::atomic<float> masterVolume { 0.8f };
@@ -51,7 +60,11 @@ private:
     mutable juce::SpinLock soundLock;
     std::vector<SamplePtr> sounds;
 
+    // all 24 programs exist from the start (the audio thread indexes them without locks)
     std::vector<std::unique_ptr<Program>> programs;
+    std::atomic<int> numPrograms { 2 };
+    SamplePtr previewSample;                  // under soundLock
+    std::atomic<bool> previewPending { false }, stopPreviewPending { false }, killAllPending { false };
     std::array<std::atomic<int>, numDrums> drumPrograms;
 
     double rate = 44100.0;

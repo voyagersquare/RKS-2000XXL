@@ -17,14 +17,31 @@ jobs:
           path: build/_deps
           key: juce-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
 
+      # ASIO: Steinberg's ASIO SDK (GPLv3 or Steinberg licence). Without it the build
+      # still works, only without ASIO (WASAPI / DirectSound remain).
+      - name: Get ASIO SDK
+        id: asio
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Invoke-WebRequest -Uri https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip -OutFile asiosdk.zip
+          Expand-Archive asiosdk.zip -DestinationPath asiosdk -Force
+          $h = Get-ChildItem -Recurse -Filter iasiodrv.h asiosdk | Select-Object -First 1
+          $dir = $h.Directory.Parent.FullName -replace '\\','/'
+          Write-Host "ASIO SDK: $dir"
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+
       - name: Configure
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 "-DRKS_ASIO_SDK_DIR=${{ steps.asio.outputs.dir }}"
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Run tests
+      - name: Run sequencer tests
         run: build/RKSTests_artefacts/Release/RKSTests.exe
+
+      - name: Run engine tests (projects, sampling)
+        run: build/RKSEngineTests_artefacts/Release/RKSEngineTests.exe
 
       - name: Package
         shell: pwsh

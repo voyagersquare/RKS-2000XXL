@@ -5,14 +5,43 @@ namespace rks
 
 Sampler::Sampler()
 {
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < maxPrograms; ++i)
+        programs.push_back (std::make_unique<Program>());
+    clearAll();
+}
+
+void Sampler::clearAll()
+{
+    killAllPending = true;
     {
-        auto p = std::make_unique<Program>();
-        p->name = i == 0 ? "NewPgm-A" : "NewPgm-B";
-        programs.push_back (std::move (p));
+        const juce::SpinLock::ScopedLockType sl (soundLock);
+        sounds.clear();
+        previewSample = nullptr;
     }
+    for (int i = 0; i < maxPrograms; ++i)
+        programs[(size_t) i]->reset ("NewPgm-" + juce::String::charToString ((juce::juce_wchar) ('A' + i)));
+    numPrograms = 2;
     for (auto& d : drumPrograms)
         d = 0;
+}
+
+int Sampler::addProgram (const juce::String& name)
+{
+    const int i = numPrograms.load();
+    if (i >= maxPrograms)
+        return -1;
+    programs[(size_t) i]->reset (name);
+    numPrograms = i + 1;
+    return i;
+}
+
+void Sampler::preview (SamplePtr s)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (soundLock);
+        previewSample = std::move (s);
+    }
+    previewPending = true;
 }
 
 void Sampler::prepare (double sampleRate, int)
@@ -120,6 +149,35 @@ void Sampler::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mi
         return;
     float* L = out.getWritePointer (0);
     float* R = out.getNumChannels() > 1 ? out.getWritePointer (1) : L;
+
+    if (killAllPending.exchange (false))
+        for (auto& v : voices)
+            v.quickRelease();
+    if (stopPreviewPending.exchange (false))
+        for (auto& v : voices)
+            if (v.isActive() && v.getNote() == previewNote)
+                v.quickRelease();
+    if (previewPending.exchange (false))
+    {
+        Voice::StartInfo si;
+        {
+            const juce::SpinLock::ScopedLockType sl (soundLock);
+            si.sample = previewSample;
+        }
+        if (si.sample != nullptr && si.sample->numFrames() >= 2)
+        {
+            for (auto& v : voices)
+                if (v.isActive() && v.getNote() == previewNote)
+                    v.quickRelease();
+            si.note = previewNote;
+            si.velocity = 127;
+            si.tune = 0; // the voice adds the sound's own tune
+            Voice* target = &voices[0];
+            for (auto& v : voices)
+                if (! v.isActive()) { target = &v; break; }
+            target->start (si, ++voiceCounter);
+        }
+    }
 
     int pos = 0;
     auto renderTo = [&] (int until)

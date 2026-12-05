@@ -43,6 +43,14 @@ struct NoteParams
     std::atomic<int> muteGroup { 0 };      // 0 = off, 1..32
     std::atomic<int> level { 100 };        // mixer level 0..100
     std::atomic<int> pan { 0 };            // -50 (L) .. 50 (R)
+
+    void reset()
+    {
+        sampleIndex = -1; tune = 0; attack = 0; decay = 5; decayMode = (int) DecayMode::end;
+        filterFreq = 100; filterRes = 0; filterEnvAmount = 0; filterAttack = 0; filterDecay = 0;
+        velToLevel = 100; velToFilter = 0; voiceOverlap = (int) VoiceOverlap::poly;
+        muteGroup = 0; level = 100; pan = 0;
+    }
 };
 
 struct Program
@@ -53,6 +61,14 @@ struct Program
 
     Program()
     {
+        for (int i = 0; i < numPads; ++i)
+            padNote[(size_t) i] = defaultPadNotes[(size_t) i];
+    }
+
+    void reset (const juce::String& newName)
+    {
+        name = newName;
+        for (auto& n : notes) n.reset();
         for (int i = 0; i < numPads; ++i)
             padNote[(size_t) i] = defaultPadNotes[(size_t) i];
     }

@@ -21,7 +21,9 @@ kliknite *More info* → *Run anyway*.
 
 | Kontrola | Miš | Tipkovnica |
 |---|---|---|
-| Padovi | klik (sredina pada = jači udarac) | `1234` / `QWER` / `ASDF` / `ZXCV` (gornji red = PAD 13–16) |
+| Padovi | klik (sredina pada = jači udarac) | `1234` / `QWER` / `ASDF` / `YXCV` (gornji red = PAD 13–16) |
+| PAD BANK − / + | klik | `Š` / `Đ` |
+| FULL LEVEL / 16 LEVELS | klik | `Č` / `Ć` |
 | DATA kotačić | povlačenje u krug ili kotačić miša | `+` / `-`, PageUp / PageDown |
 | CURSOR | klik | strelice |
 | SHIFT | klik | Shift |
@@ -33,18 +35,62 @@ kliknite *More info* → *Run anyway*.
 | OPEN WINDOW | klik | Tab |
 | F1–F6 | klik | F1–F6 |
 | REC / OVERDUB | klik | F9 / F10 |
-| UNDO SEQ | klik | F11 |
+| UNDO SEQ | klik | F11 ili `Ž` |
 | NOTE REPEAT (TAP TEMPO) | držite tipku mišem | držite `N` |
 | ERASE | klik (uključi/isključi tijekom reprodukcije) | držite Delete ili Backspace |
 | Potenciometri, klizač | povlačenje gore/dolje, kotačić miša | |
 
+- Tipke se čitaju **po položaju**, pa radi i hrvatski raspored (Y/Z zamijenjeni) i engleski: na engleskoj
+  tipkovnici su to `Z`, `[`, `]`, `;`, `'`, `\`.
+- **Imena** (sekvence, tracka, zvuka): kursor na polje `Sq:` ili `Tr:` pa **OPEN WINDOW** (Tab). Tipkajte
+  ime na tipkovnici (i Č Ć Ž Đ Š) ili kao na originalu: padovi (slova na padovima), DATA kotačić,
+  16 LEVELS = razmak, FULL LEVEL = mala/velika slova, F5 ENTER sprema, F4 CANCEL odustaje.
 - **SHIFT + numerička tipka** otvara modove (1 SONG, 2 MISC, 3 LOAD, 4 SAMPLE, 5 TRIM,
   6 PROGRAM, 7 MIXER, 8 OTHER, 9 MIDI/SYNC), kao na originalu.
-- **Desni klik** na ploču otvara izbornik: audio/MIDI postavke i učitavanje WAV/AIFF zvuka na pad.
+- **Desni klik** na ploču otvara kratki izbornik (zvuk na pad, sampling, spremanje, postavke).
 - **Povucite WAV/AIFF datoteke** mišem na pad da ih dodijelite. Više datoteka popunjava i sljedeće padove.
 - Svaki spojeni MIDI kontroler automatski svira padove (kanal 1, note 35–98).
 
-## Snimanje
+## Izbornik Datoteka
+
+| Stavka | Prečac | Što radi |
+|---|---|---|
+| Novi projekt | Ctrl+N | prazna memorija + ugrađeni kit (pita za spremanje promjena) |
+| Otvori projekt… / Nedavni projekti | Ctrl+O | učitava `.rksp` projekt |
+| Spremi projekt / Spremi kao… | Ctrl+S / Ctrl+Shift+S | sprema sve: zvukove, 24 programa, 99 sekvenci, postavke |
+| Uvezi zvuk na pad… | Ctrl+I | WAV/AIFF/FLAC na zadnji udareni pad |
+| Izvezi sve zvukove (WAV)… | Ctrl+E | sve zvukove iz memorije kao WAV datoteke u odabranu mapu |
+| Sampling – snimanje s PC-a | Ctrl+R | otvara SAMPLE ekran (isto što SHIFT + 4) |
+| Audio postavke (ASIO / WASAPI)… | Ctrl+, | zvučna kartica, ulazi, izlazi, frekvencija, buffer; ASIO kontrolna ploča |
+| MIDI postavke… | Ctrl+M | MIDI ulazi i MIDI OUT A / B |
+| Izlaz | Alt+F4 | pita za spremanje promjena |
+
+Projekt (`.rksp`) je obična zip datoteka: `project.xml` + zvukovi kao WAV (24-bit), pa se zvukovi
+mogu izvaditi i bilo kojim zip programom. Projekti se po defaultu spremaju u `Dokumenti\RKS-2000XXL`.
+
+**ASIO:** u Audio postavkama odaberite *ASIO* kao tip uređaja i svoj ASIO driver (zvučna kartica ili
+ASIO4ALL). Manji buffer = manje kašnjenje padova.
+
+**MIDI OUT:** na MAIN ekranu polje iza `S:DRUM1` je MIDI kanal tracka (`OFF`, `1A`–`16A`, `1B`–`16B`).
+Track s kanalom svira i unutarnji sampler i šalje note na MIDI OUT A ili B (vanjski synth, drugi program).
+
+## Sampling (snimanje zvuka)
+
+**SHIFT + 4** (ili Ctrl+R) otvara SAMPLE ekran kao na originalu:
+
+- **Input:** `ANALOG` = ulazi 1/2 zvučne kartice, `DIGITAL` = ulazi 3/4, `PC MIX` = **zvuk koji PC upravo
+  svira** (YouTube, Spotify, drugi program, sam RKS…) – snima se izravno, bez kabela.
+- **Mode:** STEREO / MONO L / MONO R. **Monitor:** L/R čuje se ulaz (kod PC MIX uvijek isključen, da nema povratne veze).
+- **Threshold:** razina na kojoj snimanje kreće (-64 = odmah). **Time:** duljina u sekundama. **Pre-rec:** koliko ms prije praga se zadržava.
+- **REC GAIN** potenciometar podešava jačinu ulaza; LEFT/RIGHT metri pokazuju razinu, crtica je prag, a vršna razina ostaje do **F1 RESET PEAK**.
+- **F6 RECORD** čeka signal (F6 START kreće odmah, F5 CANCEL), tijekom snimanja **F6 STOP**.
+- Zatim prozor **KEEP or RETRY**: ime zvuka (DATA kotač ili pad otvara prozor za ime), *Assign to note*
+  (kotač ili udarac pada bira notu/pad), **F4 PLAY** preslušava, **F5 KEEP** sprema zvuk i stavlja ga na pad, **F2 RETRY** odbacuje.
+
+Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
+(Postavke → Privatnost → Mikrofon → *Dopusti aplikacijama za stolna računala*).
+
+## Snimanje sekvenci
 
 1. Na glavnom ekranu odaberite **Bars:** (duljinu sekvence) i po želji **Count: ON** (metronom i jedan takt odbrojavanja).
 2. Kliknite **REC** (LED treperi), zatim **PLAY START**. Na originalu se REC drži dok se pritišće PLAY; ovdje je dovoljno kliknuti jedno pa drugo.
@@ -69,7 +115,9 @@ kliknite *More info* → *Run anyway*.
 - **Sekvencer (v0.2):** 99 sekvenci × 64 tracka, 96 PPQ, REC/OVERDUB, timing correct, count-in,
   automatski OVERDUB u petlji, produživanje taktova pri snimanju bez petlje, NOTE REPEAT,
   ERASE u stvarnom vremenu, UNDO SEQ, STEP < > (SHIFT = prethodni/sljedeći događaj), BAR << >> (SHIFT = početak/kraj),
-  Velo% i ON:YES/NO po tracku, S:DRUM1–4 po tracku.
+  Velo% i ON:YES/NO po tracku, S:DRUM1–4 po tracku, MIDI OUT A/B po tracku.
+- **v0.3:** izbornik Datoteka, projekti (.rksp), ASIO, MIDI postavke, SAMPLE ekran (sampling s ulaza
+  ili sa zvuka PC-a, KEEP or RETRY), prozor za imena, hrvatski raspored tipkovnice i slova Č Ć Ž Đ Š na LCD-u.
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -99,6 +147,7 @@ Dodajte `--save-blend` da dobijete i `panel.blend` za ručno uređivanje.
 ## Licence
 
 - Kod: GPL-3.0 (vidi `LICENSE`).
+- ASIO: *ASIO Technology by Steinberg Media Technologies GmbH* (ASIO SDK pod GPLv3; preuzima ga GitHub build).
 - JUCE: AGPL-3.0 / JUCE licenca.
 - Font ploče: Liberation Sans (SIL OFL 1.1, `design/fonts/`).
 - LCD font: X11 misc-fixed 6x10 (javno dobro).

@@ -1,5 +1,6 @@
 #include "Machine.h"
 #include "MainScreen.h"
+#include "SampleScreen.h"
 
 namespace rks
 {
@@ -7,8 +8,8 @@ namespace rks
 using Lock = juce::SpinLock::ScopedLockType;
 using RecMode = Sequencer::RecMode;
 
-Machine::Machine (Sampler& s, Sequencer& q, juce::MidiMessageCollector& out)
-    : sampler (s), sequencer (q), midiOut (out)
+Machine::Machine (Sampler& s, Sequencer& q, Recorder& r, juce::MidiMessageCollector& out)
+    : sampler (s), sequencer (q), recorder (r), midiOut (out)
 {
     showMainScreen();
 }
@@ -67,10 +68,13 @@ void Machine::closeWindow()
 
 const LcdScreen& Machine::getLcd()
 {
-    // the Now: field and other live values change while playing
-    if (lcdDirty || sequencer.isPlaying())
+    retired.clear(); // no screen code is running here
+    // the Now: field and other live values change while playing; meters always
+    if (lcdDirty || sequencer.isPlaying() || (screen != nullptr && screen->animates()))
     {
         const Lock sl (sequencer.lock);
+        if (screen != nullptr && screen->animates())
+            screen->tick();
         if (screen != nullptr)
             screen->draw (lcd);
         lcdDirty = false;
@@ -82,8 +86,23 @@ void Machine::openMode (int digit)
 {
     static const char* names[] = { "", "SONG", "MISC.", "LOAD", "SAMPLE", "TRIM",
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
-    if (digit >= 1 && digit <= 9)
+    if (digit == 4)
+        showScreen (std::make_unique<SampleScreen> (*this));
+    else if (digit >= 1 && digit <= 9)
         showScreen (std::make_unique<PlaceholderScreen> (*this, names[digit]));
+}
+
+void Machine::resetAfterLoad()
+{
+    {
+        const Lock sl (sequencer.lock);
+        undoSnapshot.reset();
+        undoSeqIndex = -1;
+        recArmed = overdubArmed = eraseLatched = false;
+        sequencer.eraseHeld = false;
+        showMainScreen();
+    }
+    requestRedraw();
 }
 
 void Machine::takeUndoSnapshot()

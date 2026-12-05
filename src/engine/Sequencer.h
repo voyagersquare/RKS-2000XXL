@@ -27,6 +27,8 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
     // `midi` in: live notes (pads, MIDI keyboards); out: everything the sampler must play.
     void process (juce::MidiBuffer& midi, int numSamples);
+    // what the last process() call sent to MIDI OUT A (0) / B (1): tracks with a MIDI channel
+    const juce::MidiBuffer& getMidiOut (int port) const { return portBuf[port & 1]; }
     // adds the metronome click rendered by the last process() call
     void addClick (juce::AudioBuffer<float>& out);
 
@@ -66,13 +68,15 @@ public:
     std::array<std::atomic<int>, 16> heldPadVelocity;
 
 private:
-    struct PendingOff { int64_t tick; int note; int channel; };
+    struct PendingOff { int64_t tick; int note; int channel; int port; };
 
     void onTick (Sequence& sq, int64_t t, int samplePos);
     void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq);
     void recordNoteOn (Sequence& sq, int note, int velocity);
     void recordNoteOff (Sequence& sq, int note);
-    void addOff (int64_t offTick, int note, int channel);
+    void addOff (int64_t offTick, int note, int channel, int port = 0);
+    void emit (int port, const juce::MidiMessage& m, int samplePos);
+    void emitToTrackOut (const Track& tr, const juce::MidiMessage& m, int samplePos);
     void flushOffs (int samplePos);
     void finishHeldRecordings (Sequence& sq);
 
@@ -88,6 +92,7 @@ private:
     int pass = 0;
 
     juce::MidiBuffer outBuf;
+    juce::MidiBuffer portBuf[2];        // MIDI OUT A / B
     std::vector<PendingOff> offs;       // preallocated, never grows past its capacity
     std::array<int64_t, 128> recStart;  // raw tick of each held, recording note (-1 = none)
 

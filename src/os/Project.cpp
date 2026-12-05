@@ -1,0 +1,332 @@
+#include "Project.h"
+
+namespace rks::project
+{
+
+namespace
+{
+using Lock = juce::SpinLock::ScopedLockType;
+
+// every per-note program parameter, by its name in project.xml
+const std::pair<const char*, std::atomic<int> NoteParams::*> noteFields[] = {
+    { "sample", &NoteParams::sampleIndex }, { "tune", &NoteParams::tune },
+    { "attack", &NoteParams::attack },      { "decay", &NoteParams::decay },
+    { "decayMode", &NoteParams::decayMode },{ "freq", &NoteParams::filterFreq },
+    { "res", &NoteParams::filterRes },      { "fEnv", &NoteParams::filterEnvAmount },
+    { "fAttack", &NoteParams::filterAttack },{ "fDecay", &NoteParams::filterDecay },
+    { "velLevel", &NoteParams::velToLevel },{ "velFilter", &NoteParams::velToFilter },
+    { "overlap", &NoteParams::voiceOverlap },{ "muteGroup", &NoteParams::muteGroup },
+    { "level", &NoteParams::level },        { "pan", &NoteParams::pan },
+};
+
+juce::String soundPath (int i) { return "sounds/" + juce::String (i + 1).paddedLeft ('0', 3) + ".wav"; }
+
+// sequences, programs, settings (no audio); `withAudioInfo` adds the sound sizes
+std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
+                                         const std::array<Sequence, 99>& seqs, bool withAudioInfo)
+{
+    auto root = std::make_unique<juce::XmlElement> ("RKSPROJECT");
+    root->setAttribute ("version", 1);
+
+    auto* set = root->createNewChildElement ("SETTINGS");
+    set->setAttribute ("currentSeq", sq.currentSeq);
+    set->setAttribute ("currentTrack", sq.currentTrack);
+    set->setAttribute ("timing", sq.timingIndex);
+    set->setAttribute ("masterTempo", sq.masterTempo);
+    set->setAttribute ("masterTempoValue", sq.masterTempoValue);
+    set->setAttribute ("count", sq.count);
+    set->setAttribute ("countIn", sq.countIn);
+
+    auto* snds = root->createNewChildElement ("SOUNDS");
+    for (int i = 0; i < sampler.getNumSounds(); ++i)
+    {
+        auto s = sampler.getSound (i);
+        if (s == nullptr)
+            continue;
+        auto* e = snds->createNewChildElement ("SOUND");
+        e->setAttribute ("file", soundPath (i));
+        e->setAttribute ("name", s->name);
+        e->setAttribute ("start", s->start);
+        e->setAttribute ("end", s->end);
+        e->setAttribute ("loopTo", s->loopTo);
+        e->setAttribute ("loop", s->loop);
+        e->setAttribute ("tune", s->tune);
+        if (withAudioInfo)
+            e->setAttribute ("frames", s->numFrames());
+    }
+
+    auto* pgms = root->createNewChildElement ("PROGRAMS");
+    pgms->setAttribute ("count", sampler.getNumPrograms());
+    for (int d = 0; d < Sampler::numDrums; ++d)
+        pgms->setAttribute ("drum" + juce::String (d + 1), sampler.drumProgram (d).load());
+    for (int p = 0; p < sampler.getNumPrograms(); ++p)
+    {
+        auto& pg = sampler.getProgram (p);
+        auto* pe = pgms->createNewChildElement ("PROGRAM");
+        pe->setAttribute ("name", pg.name);
+        juce::StringArray pads;
+        for (auto& n : pg.padNote)
+            pads.add (juce::String (n.load()));
+        pe->setAttribute ("pads", pads.joinIntoString (","));
+        for (int n = 0; n < numDrumNotes; ++n)
+        {
+            auto& np = pg.notes[(size_t) n];
+            auto* ne = pe->createNewChildElement ("NOTE");
+            ne->setAttribute ("note", firstDrumNote + n);
+            for (const auto& [name, field] : noteFields)
+                ne->setAttribute (name, (np.*field).load());
+        }
+    }
+
+    auto* sqs = root->createNewChildElement ("SEQUENCES");
+    for (int i = 0; i < (int) seqs.size(); ++i)
+    {
+        const auto& s = seqs[(size_t) i];
+        if (! s.used)
+            continue;
+        auto* se = sqs->createNewChildElement ("SEQUENCE");
+        se->setAttribute ("index", i);
+        se->setAttribute ("name", s.name);
+        se->setAttribute ("tempo", s.tempo);
+        se->setAttribute ("bars", s.bars);
+        se->setAttribute ("loop", s.loop);
+        se->setAttribute ("tsigNum", s.tsigNum);
+        se->setAttribute ("tsigDen", s.tsigDen);
+        for (int t = 0; t < (int) s.tracks.size(); ++t)
+        {
+            const auto& tr = s.tracks[(size_t) t];
+            const Track blank;
+            if (! tr.used && tr.events.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
+                && tr.veloRatio == blank.veloRatio && tr.programChange == blank.programChange && tr.name.isEmpty())
+                continue;
+            auto* te = se->createNewChildElement ("TRACK");
+            te->setAttribute ("index", t);
+            te->setAttribute ("name", tr.name);
+            te->setAttribute ("used", tr.used);
+            te->setAttribute ("on", tr.on);
+            te->setAttribute ("drum", tr.drum);
+            te->setAttribute ("midiOut", tr.midiOut);
+            te->setAttribute ("velo", tr.veloRatio);
+            te->setAttribute ("pgmChange", tr.programChange);
+            juce::String ev;
+            ev.preallocateBytes (tr.events.size() * 16);
+            for (const auto& e : tr.events)
+                ev << juce::String (e.tick) << ',' << e.note << ',' << e.velocity << ',' << juce::jmax (1, e.duration) << ';';
+            te->addTextElement (ev);
+        }
+    }
+    return root;
+}
+
+bool getBool (const juce::XmlElement& e, const char* name, bool def) { return e.getBoolAttribute (name, def); }
+} // namespace
+
+juce::int64 fingerprint (Sampler& sampler, Sequencer& sequencer)
+{
+    return toXml (sampler, sequencer, sequencer.sequences, true)->toString().hashCode64();
+}
+
+juce::Result save (const juce::File& file, Sampler& sampler, Sequencer& sequencer)
+{
+    std::unique_ptr<juce::XmlElement> xml;
+    {
+        // copy what the audio thread may be changing, then write without holding the lock
+        auto seqs = std::make_unique<std::array<Sequence, 99>>();
+        {
+            const Lock sl (sequencer.lock);
+            *seqs = sequencer.sequences;
+            xml = toXml (sampler, sequencer, *seqs, false);
+        }
+    }
+
+    juce::ZipFile::Builder zip;
+    auto xmlText = xml->toString();
+    zip.addEntry (new juce::MemoryInputStream (xmlText.toRawUTF8(), xmlText.getNumBytesAsUTF8(), true), 9,
+                  "project.xml", juce::Time::getCurrentTime());
+
+    juce::WavAudioFormat wav;
+    for (int i = 0; i < sampler.getNumSounds(); ++i)
+    {
+        auto s = sampler.getSound (i);
+        if (s == nullptr)
+            continue;
+        juce::MemoryBlock mb;
+        {
+            auto* out = new juce::MemoryOutputStream (mb, false);
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (out, s->sampleRate,
+                                                                              (unsigned int) s->data.getNumChannels(), 24, {}, 0));
+            if (w == nullptr)
+            {
+                delete out;
+                return juce::Result::fail ("WAV: " + s->name);
+            }
+            w->writeFromAudioSampleBuffer (s->data, 0, s->numFrames());
+        }
+        zip.addEntry (new juce::MemoryInputStream (mb, true), 0, soundPath (i), juce::Time::getCurrentTime());
+    }
+
+    // write next to the target, then replace it (an old project is never half-overwritten)
+    juce::TemporaryFile temp (file);
+    {
+        juce::FileOutputStream out (temp.getFile());
+        if (! out.openedOk())
+            return juce::Result::fail ("Ne mogu pisati u " + file.getFullPathName());
+        if (! zip.writeToStream (out, nullptr))
+            return juce::Result::fail (juce::String::fromUTF8 ("Greška pri pisanju projekta"));
+        out.flush();
+        if (out.getStatus().failed())
+            return out.getStatus();
+    }
+    if (! temp.overwriteTargetFileWithTemporary())
+        return juce::Result::fail ("Ne mogu zamijeniti " + file.getFullPathName());
+    return juce::Result::ok();
+}
+
+void clear (Sampler& sampler, Sequencer& sequencer)
+{
+    {
+        const Lock sl (sequencer.lock);
+        sequencer.stop();
+    }
+    sampler.clearAll();
+    const Lock sl (sequencer.lock);
+    for (auto& s : sequencer.sequences)
+        s = Sequence();
+    sequencer.currentSeq = 0;
+    sequencer.currentTrack = 0;
+    sequencer.locate (0);
+}
+
+juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequencer, juce::AudioFormatManager& formats)
+{
+    juce::ZipFile zip (file);
+    const auto* xmlEntry = zip.getEntry ("project.xml");
+    if (xmlEntry == nullptr)
+        return juce::Result::fail ("To nije RKS-2000XXL projekt: " + file.getFileName());
+
+    std::unique_ptr<juce::InputStream> xs (zip.createStreamForEntry (*xmlEntry));
+    auto xml = xs != nullptr ? juce::parseXML (xs->readEntireStreamAsString()) : nullptr;
+    if (xml == nullptr || ! xml->hasTagName ("RKSPROJECT"))
+        return juce::Result::fail (juce::String::fromUTF8 ("Oštećen projekt: ") + file.getFileName());
+
+    // read everything first, so a broken file leaves the machine as it was
+    std::vector<Sample> sounds;
+    if (auto* snds = xml->getChildByName ("SOUNDS"))
+        for (auto* e : snds->getChildWithTagNameIterator ("SOUND"))
+        {
+            Sample s;
+            s.name = e->getStringAttribute ("name");
+            if (const auto* ze = zip.getEntry (e->getStringAttribute ("file")))
+            {
+                std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (
+                    std::unique_ptr<juce::InputStream> (zip.createStreamForEntry (*ze))));
+                if (r != nullptr && r->lengthInSamples > 0)
+                {
+                    s.sampleRate = r->sampleRate;
+                    s.data.setSize (r->numChannels > 1 ? 2 : 1, (int) r->lengthInSamples);
+                    r->read (&s.data, 0, (int) r->lengthInSamples, 0, true, s.data.getNumChannels() > 1);
+                }
+            }
+            if (s.data.getNumSamples() < 2)
+                s.data.setSize (1, 2, false, true); // missing audio: keep the slot (programs point to it)
+            const int n = s.numFrames();
+            s.start = juce::jlimit (0, n - 1, e->getIntAttribute ("start", 0));
+            s.end = juce::jlimit (s.start + 1, n, e->getIntAttribute ("end", n));
+            s.loopTo = juce::jlimit (0, n - 1, e->getIntAttribute ("loopTo", 0));
+            s.loop = getBool (*e, "loop", false);
+            s.tune = e->getIntAttribute ("tune", 0);
+            sounds.push_back (std::move (s));
+        }
+
+    auto seqs = std::make_unique<std::array<Sequence, 99>>();
+    if (auto* sqs = xml->getChildByName ("SEQUENCES"))
+        for (auto* se : sqs->getChildWithTagNameIterator ("SEQUENCE"))
+        {
+            const int i = se->getIntAttribute ("index", -1);
+            if (! juce::isPositiveAndBelow (i, 99))
+                continue;
+            auto& s = (*seqs)[(size_t) i];
+            s.used = true;
+            s.name = se->getStringAttribute ("name");
+            s.tempo = juce::jlimit (30.0, 300.0, se->getDoubleAttribute ("tempo", 120.0));
+            s.bars = juce::jlimit (1, 999, se->getIntAttribute ("bars", 2));
+            s.loop = getBool (*se, "loop", true);
+            s.tsigNum = juce::jlimit (1, 32, se->getIntAttribute ("tsigNum", 4));
+            s.tsigDen = juce::jlimit (1, 32, se->getIntAttribute ("tsigDen", 4));
+            for (auto* te : se->getChildWithTagNameIterator ("TRACK"))
+            {
+                const int t = te->getIntAttribute ("index", -1);
+                if (! juce::isPositiveAndBelow (t, 64))
+                    continue;
+                auto& tr = s.tracks[(size_t) t];
+                tr.name = te->getStringAttribute ("name");
+                tr.used = getBool (*te, "used", false);
+                tr.on = getBool (*te, "on", true);
+                tr.drum = juce::jlimit (0, 3, te->getIntAttribute ("drum", 0));
+                tr.midiOut = juce::jlimit (0, 32, te->getIntAttribute ("midiOut", 0));
+                tr.veloRatio = juce::jlimit (1, 200, te->getIntAttribute ("velo", 100));
+                tr.programChange = juce::jlimit (0, 128, te->getIntAttribute ("pgmChange", 0));
+                for (const auto& ev : juce::StringArray::fromTokens (te->getAllSubText(), ";", {}))
+                {
+                    auto f = juce::StringArray::fromTokens (ev, ",", {});
+                    if (f.size() < 4)
+                        continue;
+                    NoteEvent e;
+                    e.tick = juce::jmax<juce::int64> (0, f[0].getLargeIntValue());
+                    e.note = juce::jlimit (0, 127, f[1].getIntValue());
+                    e.velocity = juce::jlimit (1, 127, f[2].getIntValue());
+                    e.duration = juce::jmax (1, f[3].getIntValue());
+                    tr.events.push_back (e);
+                }
+                std::stable_sort (tr.events.begin(), tr.events.end(),
+                                  [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick; });
+            }
+        }
+
+    // ---- replace the machine's memory
+    clear (sampler, sequencer);
+    for (auto& s : sounds)
+        sampler.addSound (std::move (s));
+
+    if (auto* pgms = xml->getChildByName ("PROGRAMS"))
+    {
+        int p = 0;
+        for (auto* pe : pgms->getChildWithTagNameIterator ("PROGRAM"))
+        {
+            if (p >= Sampler::maxPrograms)
+                break;
+            auto& pg = sampler.getProgram (p);
+            pg.reset (pe->getStringAttribute ("name", "NewPgm"));
+            auto pads = juce::StringArray::fromTokens (pe->getStringAttribute ("pads"), ",", {});
+            for (int i = 0; i < juce::jmin (numPads, pads.size()); ++i)
+                pg.padNote[(size_t) i] = juce::jlimit (firstDrumNote, firstDrumNote + numDrumNotes - 1, pads[i].getIntValue());
+            for (auto* ne : pe->getChildWithTagNameIterator ("NOTE"))
+                if (auto* np = pg.forNote (ne->getIntAttribute ("note")))
+                    for (const auto& [name, field] : noteFields)
+                        if (ne->hasAttribute (name))
+                            (np->*field) = ne->getIntAttribute (name);
+            ++p;
+        }
+        sampler.setNumPrograms (juce::jmax (1, p));
+        for (int d = 0; d < Sampler::numDrums; ++d)
+            sampler.drumProgram (d) = juce::jlimit (0, sampler.getNumPrograms() - 1,
+                                                    pgms->getIntAttribute ("drum" + juce::String (d + 1), 0));
+    }
+
+    const Lock sl (sequencer.lock);
+    sequencer.sequences = *seqs;
+    if (auto* set = xml->getChildByName ("SETTINGS"))
+    {
+        sequencer.currentSeq = juce::jlimit (0, 98, set->getIntAttribute ("currentSeq", 0));
+        sequencer.currentTrack = juce::jlimit (0, 63, set->getIntAttribute ("currentTrack", 0));
+        sequencer.timingIndex = juce::jlimit (0, Sequencer::timingNames.size() - 1, set->getIntAttribute ("timing", 3));
+        sequencer.masterTempo = getBool (*set, "masterTempo", false);
+        sequencer.masterTempoValue = juce::jlimit (30.0, 300.0, set->getDoubleAttribute ("masterTempoValue", 120.0));
+        sequencer.count = getBool (*set, "count", false);
+        sequencer.countIn = getBool (*set, "countIn", true);
+    }
+    sequencer.locate (0);
+    return juce::Result::ok();
+}
+
+} // namespace rks::project

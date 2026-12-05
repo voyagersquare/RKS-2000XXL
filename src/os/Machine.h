@@ -3,6 +3,7 @@
 #include "Screen.h"
 #include "engine/Sampler.h"
 #include "engine/Sequencer.h"
+#include "engine/Recorder.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <map>
@@ -19,7 +20,7 @@ namespace rks
 class Machine
 {
 public:
-    Machine (Sampler&, Sequencer&, juce::MidiMessageCollector&);
+    Machine (Sampler&, Sequencer&, Recorder&, juce::MidiMessageCollector&);
     ~Machine();
 
     // ---- panel input (message thread)
@@ -30,7 +31,7 @@ public:
     void dataWheel (int steps);
     void setNoteVariation (float v01) { noteVariation = v01; }
     void setMainVolume (float v01);
-    void setRecGain (float v01) { recGain = v01; }
+    void setRecGain (float v01) { recGain = v01; recorder.gain = 4.0f * v01 * v01; } // centre = unity, max +12 dB
 
     // ---- output
     bool led (const juce::String& id);
@@ -46,6 +47,12 @@ public:
 
     Sampler& sampler;
     Sequencer& sequencer;
+    Recorder& recorder;
+
+    // after a new project was made or loaded: main screen, no undo, transport stopped
+    void resetAfterLoad();
+    // the window shows the SAMPLE screen etc. on request (File menu)
+    void openModeScreen (int digit) { { const juce::SpinLock::ScopedLockType sl (sequencer.lock); openMode (digit); } requestRedraw(); }
 
     // ---- helpers for the screens (call with the lock held, i.e. from screen code)
     Sequence& seq() { return sequencer.seq(); }

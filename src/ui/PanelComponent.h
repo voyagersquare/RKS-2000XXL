@@ -34,6 +34,8 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
+    // Ctrl / Alt key combinations (File menu shortcuts); return true when used
+    std::function<bool (const juce::KeyPress&)> onShortcut;
     std::function<void (const juce::MouseEvent&)> onContextMenu;
     // load a sound file onto pad 0..15 of the current bank
     std::function<void (const juce::File&, int pad)> onLoadSampleToPad;

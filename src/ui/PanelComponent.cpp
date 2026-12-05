@@ -49,6 +49,7 @@ PanelComponent::PanelComponent (Machine& m) : machine (m)
     setWantsKeyboardFocus (true);
     setOpaque (true);
     machine.setMainVolume (knobValues["MAIN_VOLUME"]);
+    machine.setRecGain (knobValues["REC_GAIN"]);
     machine.setNoteVariation (sliderValue);
     startTimerHz (30);
 }
@@ -280,6 +281,7 @@ void PanelComponent::mouseDrag (const juce::MouseEvent& e)
             const float v = juce::jlimit (0.0f, 1.0f, dragStartValue + (dragStartY - p.y) / 150.0f);
             knobValues[dragId] = v;
             if (dragId == "MAIN_VOLUME") machine.setMainVolume (v);
+            if (dragId == "REC_GAIN") machine.setRecGain (v);
             else machine.setRecGain (v);
             repaint();
             break;
@@ -337,6 +339,7 @@ void PanelComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
             const float v = juce::jlimit (0.0f, 1.0f, knobValues[k.id] + w.deltaY * 0.25f);
             knobValues[k.id] = v;
             if (k.id == "MAIN_VOLUME") machine.setMainVolume (v);
+            if (k.id == "REC_GAIN") machine.setRecGain (v);
             else machine.setRecGain (v);
             repaint();
             return;
@@ -372,6 +375,9 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
     };
 
     const int code = key.getKeyCode();
+
+    if (key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown())
+        return onShortcut != nullptr && onShortcut (key);
 
     // naming (sequence / track names): type with the computer keyboard, Croatian letters too
     if (machine.wantsTextInput())
@@ -438,8 +444,10 @@ bool PanelComponent::keyStateChanged (bool)
         else      { pressedButtons.erase (id == "ERASE_KEY" ? "ERASE" : id); machine.buttonUp (id); }
         repaint();
     };
-    // while a name is being typed, letter keys type letters instead of playing pads
-    const bool typing = machine.wantsTextInput();
+    // while a name is being typed, letter keys type letters instead of playing pads;
+    // Ctrl / Alt combinations are shortcuts, not pads either
+    const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+    const bool typing = machine.wantsTextInput() || mods.isCtrlDown() || mods.isAltDown();
 
     holdKey (! typing && physkeys::isDown (kN), repeatKeyDown, "TAP_TEMPO");
     holdKey (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::deleteKey)

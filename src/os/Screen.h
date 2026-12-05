@@ -33,6 +33,9 @@ public:
     virtual void onBackspace() {}
     // true: pads enter data (letters) instead of playing sounds
     virtual bool capturesPads() const { return false; }
+    // live screens (meters...): redrawn on every frame, tick() runs before each redraw
+    virtual bool animates() const { return false; }
+    virtual void tick() {}
 
     // a window opened over another screen draws that screen first
     Screen* parent = nullptr;

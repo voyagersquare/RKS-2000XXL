@@ -33,7 +33,8 @@ public:
     void start (const StartInfo& info, uint64_t startOrder);
     void noteOff();            // only matters for NOTE OFF voice overlap
     void quickRelease();       // fast fade (voice stealing, mute groups, mono overlap)
-    void renderAdd (float* left, float* right, int numFrames);
+    // vintage: linear interpolation of 16-bit sample values (closer to the hardware's playback)
+    void renderAdd (float* left, float* right, int numFrames, bool vintage = false);
 
     bool isActive() const noexcept { return active; }
     int getNote() const noexcept { return startInfo.note; }

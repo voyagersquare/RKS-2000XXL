@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <vector>
 #include <algorithm>
@@ -30,6 +31,40 @@ struct MixEvent
     int pass = -1;
 };
 
+// other MIDI events of a track (recorded from MIDI IN, played to the track's MIDI OUT)
+struct MidiEvent
+{
+    enum Type { pitchBend = 0, control = 1, program = 2, chPressure = 3, polyPressure = 4 };
+    int64_t tick = 0;
+    int type = control;
+    int data1 = 0;   // pitch bend: 0..16383; control: number; program: 0..127; poly pressure: note; channel pressure: value
+    int data2 = 0;   // control: value; poly pressure: value
+    int pass = -1;
+
+    juce::MidiMessage toMessage (int channel) const
+    {
+        switch (type)
+        {
+            case pitchBend:    return juce::MidiMessage::pitchWheel (channel, juce::jlimit (0, 16383, data1));
+            case program:      return juce::MidiMessage::programChange (channel, juce::jlimit (0, 127, data1));
+            case chPressure:   return juce::MidiMessage::channelPressureChange (channel, juce::jlimit (0, 127, data1));
+            case polyPressure: return juce::MidiMessage::aftertouchChange (channel, juce::jlimit (0, 127, data1), juce::jlimit (0, 127, data2));
+            default:           return juce::MidiMessage::controllerEvent (channel, juce::jlimit (0, 127, data1), juce::jlimit (0, 127, data2));
+        }
+    }
+    // false for messages a track does not hold (notes, system messages)
+    static bool fromMessage (const juce::MidiMessage& m, MidiEvent& e)
+    {
+        if (m.isPitchWheel())             { e.type = pitchBend; e.data1 = m.getPitchWheelValue(); e.data2 = 0; }
+        else if (m.isController())        { e.type = control; e.data1 = m.getControllerNumber(); e.data2 = m.getControllerValue(); }
+        else if (m.isProgramChange())     { e.type = program; e.data1 = m.getProgramChangeNumber(); e.data2 = 0; }
+        else if (m.isChannelPressure())   { e.type = chPressure; e.data1 = m.getChannelPressureValue(); e.data2 = 0; }
+        else if (m.isAftertouch())        { e.type = polyPressure; e.data1 = m.getNoteNumber(); e.data2 = m.getAfterTouchValue(); }
+        else return false;
+        return true;
+    }
+};
+
 struct Track
 {
     juce::String name;
@@ -41,12 +76,20 @@ struct Track
     int programChange = 0;   // 0 = OFF, 1..128
     std::vector<NoteEvent> events; // sorted by tick
     std::vector<MixEvent> mixEvents; // sorted by tick
+    std::vector<MidiEvent> midiEvents; // sorted by tick
 
     void insertMix (const MixEvent& e)
     {
         auto it = std::upper_bound (mixEvents.begin(), mixEvents.end(), e.tick,
                                     [] (int64_t t, const MixEvent& x) { return t < x.tick; });
         mixEvents.insert (it, e);
+    }
+
+    void insertMidi (const MidiEvent& e)
+    {
+        auto it = std::upper_bound (midiEvents.begin(), midiEvents.end(), e.tick,
+                                    [] (int64_t t, const MidiEvent& x) { return t < x.tick; });
+        midiEvents.insert (it, e);
     }
 
     void insert (const NoteEvent& e)
@@ -161,6 +204,12 @@ struct Sequence
                                                        [&] (const MixEvent& e) { return e.tick >= start + newLen && e.tick < start + oldLen; }),
                                        t.mixEvents.end());
                 for (auto& e : t.mixEvents)
+                    if (e.tick >= start + oldLen) e.tick += delta;
+                if (delta < 0)
+                    t.midiEvents.erase (std::remove_if (t.midiEvents.begin(), t.midiEvents.end(),
+                                                        [&] (const MidiEvent& e) { return e.tick >= start + newLen && e.tick < start + oldLen; }),
+                                        t.midiEvents.end());
+                for (auto& e : t.midiEvents)
                     if (e.tick >= start + oldLen) e.tick += delta;
             }
             tempoChanges.erase (std::remove_if (tempoChanges.begin(), tempoChanges.end(),

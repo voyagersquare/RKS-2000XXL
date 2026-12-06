@@ -145,6 +145,20 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
     preko MIDI SysEx-a (F5 DO IT); primljeni dump se odmah učitava. **Shift early** (MIDI clock ulaz)
     pomiče reprodukciju za zadane milisekunde unaprijed.
   - **SAVE .ALL**: sve sekvence, pjesme i postavke sekvencera u jednoj datoteci.
+- **v1.1:**
+  - **MIDI događaji na trackovima**: pitch bend, kontroleri (CC), program change, channel i poly pressure
+    s MIDI ulaza snimaju se na trenutni track (REC / OVERDUB) i sviraju na MIDI OUT tracka. Vide se i
+    uređuju u STEP EDIT-u (View: ALL EVENTS), brišu u ERASE prozoru po vrsti (Type:), kopiraju s EDIT
+    funkcijama i spremaju u projekt i .MID.
+  - **Datoteka → Alati za zvuk (Ctrl+T)**: resample (bilo koja frekvencija, 8–16 bita, LOW/MED/HIGH),
+    bit-reduce (1–16 bita, smanjenje frekvencije bez filtra, dither, udio obrade), time-stretch
+    25–400 %, pitch shift ±24 polutona uz istu duljinu, promjena brzine. Preslušaj, pa spremi kao novi
+    zvuk ili zamijeni original.
+  - **Datoteka → Vintage zvuk**: glasovi čitaju uzorke kao 16-bitne vrijednosti s linearnom
+    interpolacijom, a izlaz se reže na 16 bita bez dithera i ograničava kao 16-bitni pretvarač.
+    (Približno ponašanje hardvera, nije mjereno na pravom uređaju.)
+  - **Prikaz**: cijeli zaslon (F12), mali / srednji / veliki prozor, prozor na sredinu. Prozor se i dalje
+    može povlačiti mišem (proporcije ostaju), a veličina i položaj pamte se do sljedećeg pokretanja.
 - **v0.3:** izbornik Datoteka, projekti (.rksp), ASIO, MIDI postavke, SAMPLE ekran (sampling s ulaza
   ili sa zvuka PC-a, KEEP or RETRY), prozor za imena, hrvatski raspored tipkovnice i slova Č Ć Ž Đ Š na LCD-u.
 - **PROGRAM (SHIFT + 6, v0.4):** odabir DRUM 1–4, zatim stranice na F tipkama:

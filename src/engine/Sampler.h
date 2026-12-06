@@ -81,6 +81,9 @@ public:
     }
 
     std::atomic<float> masterVolume { 0.8f };          // MAIN VOLUME knob (stereo outputs)
+    // vintage sound: voices read 16-bit values with linear interpolation, and the outputs are
+    // cut to 16 bits (no dither) and clipped like a 16-bit converter
+    std::atomic<bool> vintage { false };
 
     // ---- MIXER
     static constexpr int maxOutputs = 10;              // stereo L/R + individual outputs 1..8

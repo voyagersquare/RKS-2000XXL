@@ -471,7 +471,7 @@ void Sampler::renderVoices (float* const* outs, int numOuts, int from, int to)
             continue;
         std::fill (tmpL.begin(), tmpL.begin() + len, 0.0f);
         std::fill (tmpR.begin(), tmpR.begin() + len, 0.0f);
-        v.renderAdd (tmpL.data(), tmpR.data(), len);
+        v.renderAdd (tmpL.data(), tmpR.data(), len, vintage.load());
         const float* l = tmpL.data();
         const float* r = tmpR.data();
 
@@ -638,6 +638,13 @@ void Sampler::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mi
     const float g = masterVolume.load();
     for (int c = 0; c < numOuts; ++c)
         out.applyGain (c, 0, n, c < 2 ? master * g : master);
+    if (vintage.load())
+        for (int c = 0; c < numOuts; ++c)
+        {
+            auto* d = out.getWritePointer (c);
+            for (int i = 0; i < n; ++i)
+                d[i] = std::floor (juce::jlimit (-1.0f, 32767.0f / 32768.0f, d[i]) * 32768.0f) / 32768.0f;
+        }
 }
 
 std::optional<Sample> Sampler::loadFile (const juce::File& f, juce::AudioFormatManager& fm)

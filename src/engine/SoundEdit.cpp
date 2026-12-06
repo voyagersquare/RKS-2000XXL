@@ -286,6 +286,70 @@ Sample resample (const Sample& s, double newRate, int quality, int bits)
     return n;
 }
 
+Sample bitReduce (const Sample& s, int bits, int downsample, bool dither, int mixPercent)
+{
+    bits = juce::jlimit (1, 16, bits);
+    downsample = juce::jlimit (1, 64, downsample);
+    const float wet = juce::jlimit (0, 100, mixPercent) / 100.0f;
+    const float steps = (float) (1 << (bits - 1));
+    auto n = like (s, s.data.getNumChannels(), s.numFrames());
+    n.sampleRate = s.sampleRate;
+    n.start = s.start; n.end = s.end; n.loopTo = s.loopTo; n.loop = s.loop;
+    juce::Random rnd (12345);
+    for (int c = 0; c < s.data.getNumChannels(); ++c)
+    {
+        const float* src = s.data.getReadPointer (c);
+        float* dst = n.data.getWritePointer (c);
+        float held = 0.0f;
+        for (int i = 0; i < s.numFrames(); ++i)
+        {
+            if (i % downsample == 0)
+            {
+                // the sample is held for `downsample` frames (no filter: the aliasing is the sound)
+                float v = src[i];
+                if (dither)
+                    v += (rnd.nextFloat() - rnd.nextFloat()) / steps;   // triangular, 1 LSB
+                held = juce::jlimit (-1.0f, 1.0f, std::round (v * steps) / steps);
+            }
+            dst[i] = src[i] * (1.0f - wet) + held * wet;
+        }
+    }
+    return n;
+}
+
+Sample speed (const Sample& s, double factor, int quality)
+{
+    factor = juce::jlimit (0.125, 8.0, factor);
+    // read the sound `factor` times faster at the same sample rate
+    auto n = resample (s, s.sampleRate / factor, quality, 16);
+    n.sampleRate = s.sampleRate;
+    return n;
+}
+
+Sample stretchWide (const Sample& s, double ratioPercent, int preset)
+{
+    double r = juce::jlimit (25.0, 400.0, ratioPercent) / 100.0;
+    Sample out = s;
+    // at most 200 % / 50 % per pass
+    while (r > 2.0 + 1e-9) { out = timeStretch (out, 200.0, preset, 1, 0); r /= 2.0; }
+    while (r < 0.5 - 1e-9) { out = timeStretch (out, 50.0, preset, 1, 0); r *= 2.0; }
+    if (std::abs (r - 1.0) > 1e-6)
+        out = timeStretch (out, r * 100.0, preset, 1, 0);
+    out.name = s.name;
+    return out;
+}
+
+Sample pitchShift (const Sample& s, double semitones, int preset)
+{
+    const double f = std::pow (2.0, juce::jlimit (-24.0, 24.0, semitones) / 12.0);
+    if (std::abs (f - 1.0) < 1e-6)
+        return s;
+    // longer by f, then f times faster: same length, pitch f
+    auto n = speed (stretchWide (s, f * 100.0, preset), f, 2);
+    n.name = s.name;
+    return n;
+}
+
 double sampleTempo (const Sample& s)
 {
     // the loop (To .. End) when looping, else the trimmed part, is `beats` beats long

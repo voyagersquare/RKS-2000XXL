@@ -325,7 +325,7 @@ void addTimeFields (std::vector<FieldScreen::Field>& fields, Machine& m, const j
 }
 
 const juce::StringArray eraseModes { "ALL EVENTS", "ALL EXCEPT", "ONLY ERASE" };
-const juce::StringArray eraseTypes { "NOTES" };   // the tracks here hold notes only
+const juce::StringArray eraseTypes { "NOTES", "PITCH BEND", "CTRL", "PROG CHANGE", "CH PRESSURE", "POLY PRESS" };
 
 struct EraseState { int track = -1; int64_t from = 0, to = 0; int mode = 0, type = 0, note = -1; };
 EraseState& eraseState() { static EraseState st; return st; }
@@ -361,7 +361,7 @@ std::unique_ptr<Screen> makeEraseWindow (Machine& m)
     addTimeFields (w->fields, m, "Time:", 72, 11, [&st]() -> int64_t& { return st.from; });
     addTimeFields (w->fields, m, "-", 156, 11, [&st]() -> int64_t& { return st.to; });
     w->fields.push_back (listField ("Erase:", 6, 21, 10, eraseModes, [&st] { return st.mode; }, [&st] (int v) { st.mode = v; }));
-    w->fields.push_back (listField ("Type:", 144, 21, 5, eraseTypes, [&st] { return st.type; }, [&st] (int v) { st.type = v; }));
+    w->fields.push_back (listField ("Type:", 144, 21, 11, eraseTypes, [&st] { return st.type; }, [&st] (int v) { st.type = v; }));
     FieldScreen::Field notes;
     notes.label = "Notes:"; notes.x = 6; notes.y = 31; notes.width = 3;
     notes.text = [&st] { return st.note < 0 ? juce::String ("ALL") : juce::String (st.note).paddedLeft (' ', 3); };
@@ -377,20 +377,28 @@ std::unique_ptr<Screen> makeEraseWindow (Machine& m)
         for (int t = 0; t < 64; ++t)
         {
             if (st.track >= 0 && t != st.track) continue;
-            auto& ev = m.seq().tracks[(size_t) t].events;
-            ev.erase (std::remove_if (ev.begin(), ev.end(), [&] (const NoteEvent& e)
+            auto& tr = m.seq().tracks[(size_t) t];
+            auto inTime = [&] (int64_t tick) { return tick >= from && tick < to; };
+            // ALL EVENTS: everything; ALL EXCEPT: all but the chosen type; ONLY ERASE: the chosen type
+            auto erase = [&] (int64_t tick, bool isType)
             {
-                if (e.tick < from || e.tick >= to) return false;
-                const bool match = st.note < 0 || e.note == st.note;   // type NOTES
+                if (! inTime (tick)) return false;
                 if (st.mode == 0) return true;
-                return st.mode == 1 ? ! match : match;
-            }), ev.end());
-            // recorded mixer changes are events too: ALL EVENTS / ALL EXCEPT NOTES erase them
-            if (st.mode != 2)
+                return st.mode == 1 ? ! isType : isType;
+            };
+            tr.events.erase (std::remove_if (tr.events.begin(), tr.events.end(), [&] (const NoteEvent& e)
             {
-                auto& mx = m.seq().tracks[(size_t) t].mixEvents;
-                mx.erase (std::remove_if (mx.begin(), mx.end(), [&] (const MixEvent& e) { return e.tick >= from && e.tick < to; }), mx.end());
-            }
+                return erase (e.tick, st.type == 0 && (st.note < 0 || e.note == st.note));
+            }), tr.events.end());
+            tr.midiEvents.erase (std::remove_if (tr.midiEvents.begin(), tr.midiEvents.end(), [&] (const MidiEvent& e)
+            {
+                return erase (e.tick, st.type == e.type + 1);
+            }), tr.midiEvents.end());
+            // recorded mixer changes are events too: no type of their own
+            tr.mixEvents.erase (std::remove_if (tr.mixEvents.begin(), tr.mixEvents.end(), [&] (const MixEvent& e)
+            {
+                return erase (e.tick, false);
+            }), tr.mixEvents.end());
         }
         m.closeWindow();
     };

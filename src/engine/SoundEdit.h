@@ -26,6 +26,16 @@ Sample monoToStereo (const Sample& left, const Sample& right); // right is cut /
 // quality 0..2 (LOW / MED / HIGH), bits 8..16
 Sample resample (const Sample& s, double newRate, int quality, int bits);
 
+// ---- File > Sound tools (beyond the hardware)
+// bit reduction: bits 1..16, sample-and-hold by `downsample` (1..64), optional dither, wet mix 0..100 %
+Sample bitReduce (const Sample& s, int bits, int downsample, bool dither, int mixPercent);
+// speed change: faster / slower playback (pitch and length change together), factor > 1 = higher
+Sample speed (const Sample& s, double factor, int quality);
+// time stretch over a wider range (25..400 %), chaining the 50..200 % stretch
+Sample stretchWide (const Sample& s, double ratioPercent, int preset);
+// pitch shift by semitones (-24..24), length kept: stretch, then the speed change
+Sample pitchShift (const Sample& s, double semitones, int preset);
+
 // sound tempo for the BEAT LOOP FUNCTION (the tune changes it)
 double sampleTempo (const Sample& s);                         // from the trim length and beats
 double tunedTempo (const Sample& s);                          // with the sound's tune applied

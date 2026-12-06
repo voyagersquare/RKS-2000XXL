@@ -259,7 +259,7 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
         {
             const auto& tr = s.tracks[(size_t) t];
             const Track blank;
-            if (! tr.used && tr.events.empty() && tr.mixEvents.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
+            if (! tr.used && tr.events.empty() && tr.mixEvents.empty() && tr.midiEvents.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
                 && tr.veloRatio == blank.veloRatio && tr.programChange == blank.programChange
                 && tr.name == "Track-" + juce::String (t + 1).paddedLeft ('0', 2))
                 continue;
@@ -288,6 +288,13 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
                 for (const auto& e : tr.mixEvents)
                     mx.add (juce::String (e.tick) + "," + juce::String (e.note) + "," + juce::String (e.param) + "," + juce::String (e.value));
                 te->setAttribute ("mix", mx.joinIntoString (";"));
+            }
+            if (! tr.midiEvents.empty())
+            {
+                juce::StringArray me;
+                for (const auto& e : tr.midiEvents)
+                    me.add (juce::String (e.tick) + "," + juce::String (e.type) + "," + juce::String (e.data1) + "," + juce::String (e.data2));
+                te->setAttribute ("midi", me.joinIntoString (";"));
             }
         }
     }
@@ -491,6 +498,19 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                     e.param = juce::jlimit (0, 1, f[2].getIntValue());
                     e.value = e.param == 0 ? juce::jlimit (0, 100, f[3].getIntValue()) : juce::jlimit (-50, 50, f[3].getIntValue());
                     tr.insertMix (e);
+                }
+                tr.midiEvents.clear();
+                for (const auto& mes : juce::StringArray::fromTokens (te->getStringAttribute ("midi"), ";", {}))
+                {
+                    auto f = juce::StringArray::fromTokens (mes, ",", {});
+                    if (f.size() < 4)
+                        continue;
+                    MidiEvent e;
+                    e.tick = juce::jmax<juce::int64> (0, f[0].getLargeIntValue());
+                    e.type = juce::jlimit (0, 4, f[1].getIntValue());
+                    e.data1 = juce::jlimit (0, e.type == MidiEvent::pitchBend ? 16383 : 127, f[2].getIntValue());
+                    e.data2 = juce::jlimit (0, 127, f[3].getIntValue());
+                    tr.insertMidi (e);
                 }
                 for (const auto& ev : juce::StringArray::fromTokens (te->getAllSubText(), ";", {}))
                 {

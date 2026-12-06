@@ -485,7 +485,7 @@ bool PanelComponent::keyPressed (const juce::KeyPress& key)
 
     const int code = key.getKeyCode();
 
-    if (key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown())
+    if (key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown() || code == juce::KeyPress::F12Key)
         return onShortcut != nullptr && onShortcut (key);
 
     // naming (sequence / track names): type with the computer keyboard, Croatian letters too

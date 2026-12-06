@@ -43,6 +43,7 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [x] OTHER (SHIFT+8): OTHERS (tap averaging, kontrast), INIT, VER.
 
 ## Kasnije
-- [ ] Resample / bit-reduce / time-stretch (offline DSP alati)
-- [ ] Opcionalni "vintage" način: 16-bitni izlaz i interpolacija kao na hardveru
-- [ ] Skaliranje prozora i prikaz preko cijelog zaslona
+- [x] Resample / bit-reduce / time-stretch / pitch shift (Datoteka → Alati za zvuk, Ctrl+T)
+- [x] Opcionalni "vintage" način: 16-bitni izlaz i linearna interpolacija 16-bitnih uzoraka
+- [x] Skaliranje prozora i prikaz preko cijelog zaslona (F12, izbornik Prikaz)
+- [x] MIDI događaji na trackovima: pitch bend, kontroleri, program change, pressure (snimanje, STEP EDIT, ERASE, .MID)

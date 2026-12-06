@@ -513,7 +513,7 @@ juce::MemoryBlock writeMid (const Sequence& s)
     for (int ti = 0; ti < (int) s.tracks.size(); ++ti)
     {
         const auto& tr = s.tracks[(size_t) ti];
-        if (! tr.used && tr.events.empty())
+        if (! tr.used && tr.events.empty() && tr.midiEvents.empty())
             continue;
         const int channel = (tr.midiOut > 0 ? (tr.midiOut - 1) % 16 : tr.drum) + 1;
         const int device = tr.midiOut > 0 ? (tr.midiOut - 1) & 31 : 0;
@@ -535,6 +535,8 @@ juce::MemoryBlock writeMid (const Sequence& s)
             t.addEvent (juce::MidiMessage::noteOn (channel, e.note, (juce::uint8) juce::jlimit (1, 127, e.velocity)), at);
             t.addEvent (juce::MidiMessage::noteOn (channel, e.note, (juce::uint8) 0), at + juce::jmax (1, e.duration));
         }
+        for (const auto& e : tr.midiEvents)
+            t.addEvent (e.toMessage (channel), (double) e.tick);
         t.addEvent (juce::MidiMessage::endOfTrack(), juce::jmax (end, t.getEndTime()));
         t.sort();
         mf.addTrack (t);
@@ -628,6 +630,12 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
                 const int type = m.getNoteNumber();
                 pendingVar = { type, variationFromFile (type, m.getRawData()[2]) };
             }
+            else if (MidiEvent me; ! m.isNoteOnOrOff() && MidiEvent::fromMessage (m, me))
+            {
+                me.tick = tick;
+                byChannel[fixedIndex >= 0 ? 0 : m.getChannel()].insertMidi (me);
+                lastTick = juce::jmax (lastTick, tick);
+            }
             else if (m.isNoteOn())
             {
                 NoteEvent e;
@@ -655,6 +663,7 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
                 break;
             auto& dst = out.tracks[(size_t) index];
             dst.events = std::move (tr.events);
+            dst.midiEvents = std::move (tr.midiEvents);
             dst.used = true;
             dst.name = trackName.isNotEmpty() ? trackName : "Track-" + juce::String (index + 1).paddedLeft ('0', 2);
             if (trackFlags >= 0)

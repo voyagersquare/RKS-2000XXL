@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "ui/SoundTools.h"
 #include "ui/SamplePicker.h"
 #include "os/DiskScreens.h"
 #include "os/Project.h"
@@ -11,6 +12,7 @@ namespace
 enum MenuIds
 {
     idNew = 1, idOpen, idSave, idSaveAs, idImport, idExport, idSampling, idAudio, idMidi, idQuit, idDisk,
+    idSoundTools = 30, idVintage, idFullScreen = 40, idSize60, idSize75, idSize90, idCentre,
     idKeys = 50, idAbout,
     idRecentBase = 100
 };
@@ -152,6 +154,7 @@ MainComponent::MainComponent()
     recentProjects.setMaxNumberOfItems (10);
     recentProjects.restoreFromString (settings->getValue ("recentProjects"));
     machine.lcdContrast = juce::jlimit (0, 20, settings->getIntValue ("lcdContrast", 10));
+    sampler.vintage = settings->getBoolValue ("vintage", false);
 
     addAndMakeVisible (panel);
     panel.onPadRightClick = [this] (int pad) { chooseSampleForPad (machine.padBank * 16 + pad); };
@@ -336,7 +339,7 @@ void MainComponent::resized()
 // ------------------------------------------------------------------ menu
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "Datoteka", juce::String::fromUTF8 ("Pomoć") };
+    return { "Datoteka", "Prikaz", juce::String::fromUTF8 ("Pomoć") };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -360,12 +363,28 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         m.addItem (item ("Izvezi sve zvukove (WAV)...", idExport, "Ctrl+E"));
         m.addSeparator();
         m.addItem (item ("Sampling - snimanje s PC-a (SAMPLE)", idSampling, "Ctrl+R"));
+        m.addItem (item ("Alati za zvuk (resample, bit-reduce, time-stretch)...", idSoundTools, "Ctrl+T"));
+        auto vin = item (juce::String::fromUTF8 ("Vintage zvuk (16-bit izlaz, interpolacija kao na hardveru)"), idVintage, "");
+        vin.setTicked (sampler.vintage.load());
+        m.addItem (vin);
         m.addSeparator();
         m.addItem (item ("Audio postavke (ASIO / WASAPI)...", idAudio, "Ctrl+,"));
         m.addItem (item ("MIDI postavke...", idMidi, "Ctrl+M"));
         m.addItem (item ("MPC disk (mapa za LOAD / SAVE)...", idDisk, ""));
         m.addSeparator();
         m.addItem (item ("Izlaz", idQuit, "Alt+F4"));
+    }
+    else if (index == 1)
+    {
+        auto full = item ("Cijeli zaslon", idFullScreen, "F12");
+        full.setTicked (isFullScreen != nullptr && isFullScreen());
+        m.addItem (full);
+        m.addSeparator();
+        m.addItem (item (juce::String::fromUTF8 ("Mali prozor (60 % visine zaslona)"), idSize60, ""));
+        m.addItem (item (juce::String::fromUTF8 ("Srednji prozor (75 % visine zaslona)"), idSize75, ""));
+        m.addItem (item (juce::String::fromUTF8 ("Veliki prozor (90 % visine zaslona)"), idSize90, ""));
+        m.addSeparator();
+        m.addItem (item (juce::String::fromUTF8 ("Prozor na sredinu zaslona"), idCentre, ""));
     }
     else
     {
@@ -395,6 +414,17 @@ void MainComponent::menuItemSelected (int id, int)
         case idMidi:     showMidiSettings(); break;
         case idDisk:     chooseDiskFolder(); break;
         case idQuit:     quitRequested(); break;
+        case idSoundTools: showSoundTools(); break;
+        case idVintage:
+            sampler.vintage = ! sampler.vintage.load();
+            settings->setValue ("vintage", sampler.vintage.load());
+            settings->saveIfNeeded();
+            break;
+        case idFullScreen: if (onToggleFullScreen) onToggleFullScreen(); break;
+        case idSize60:   if (onWindowSize) onWindowSize (0.6f); break;
+        case idSize75:   if (onWindowSize) onWindowSize (0.75f); break;
+        case idSize90:   if (onWindowSize) onWindowSize (0.9f); break;
+        case idCentre:   if (onWindowSize) onWindowSize (0.0f); break;
         case idKeys:     showKeyboardHelp(); break;
         case idAbout:    showAbout(); break;
         default: break;
@@ -405,6 +435,11 @@ void MainComponent::menuItemSelected (int id, int)
 bool MainComponent::handleShortcut (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
+    if (k.getKeyCode() == juce::KeyPress::F12Key)
+    {
+        if (onToggleFullScreen) onToggleFullScreen();
+        return true;
+    }
     if (! mods.isCtrlDown())
         return false;
     const auto c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
@@ -414,9 +449,15 @@ bool MainComponent::handleShortcut (const juce::KeyPress& k)
     if (c == 'I') { importSound(); return true; }
     if (c == 'E') { exportSounds(); return true; }
     if (c == 'R') { showSampling(); return true; }
+    if (c == 'T') { showSoundTools(); return true; }
     if (c == 'M') { showMidiSettings(); return true; }
     if (c == ',') { showAudioSettings(); return true; }
     return false;
+}
+
+void MainComponent::showSoundTools()
+{
+    SoundTools::show (sampler, [this] { machine.requestRedraw(); }, this);
 }
 
 void MainComponent::launchDialog (juce::Component* content, const juce::String& title)
@@ -711,12 +752,13 @@ void MainComponent::showKeyboardHelp()
         "+ / - , PgUp/PgDn   DATA kotač\n"
         "Numerička       0-9 (Shift + broj = MODE: 1 SONG ... 4 SAMPLE ... 9 MIDI/SYNC)\n"
         "Shift           SHIFT\n"
+        "F12             cijeli zaslon (izbornik Prikaz: veličina prozora)\n"
         "\n"
         "Imena (Tab na polju Sq: ili Tr:): tipkaj slova direktno, i Č Ć Ž Đ Š.\n"
         "\n"
         "IZBORNIK DATOTEKA\n"
         "Ctrl+N novi projekt, Ctrl+O otvori, Ctrl+S spremi, Ctrl+Shift+S spremi kao,\n"
-        "Ctrl+I uvezi zvuk na zadnji pad, Ctrl+E izvezi zvukove, Ctrl+R sampling,\n"
+        "Ctrl+I uvezi zvuk na zadnji pad, Ctrl+E izvezi zvukove, Ctrl+R sampling, Ctrl+T alati za zvuk,\n"
         "Ctrl+, audio postavke, Ctrl+M MIDI postavke.\n"
         "\n"
         "SAMPLING (SHIFT+4 ili Ctrl+R)\n"

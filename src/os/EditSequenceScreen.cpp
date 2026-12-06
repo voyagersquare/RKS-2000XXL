@@ -253,6 +253,51 @@ void EditSequenceScreen::onFunction (int f)
     M.requestRedraw();
 }
 
+namespace
+{
+// the other events of a track (MIDI, mixer changes) follow the notes when they are copied / moved
+template <typename E>
+void sortByTick (std::vector<E>& v)
+{
+    std::stable_sort (v.begin(), v.end(), [] (const E& a, const E& b) { return a.tick < b.tick; });
+}
+
+template <typename E>
+std::vector<E> pickRange (const std::vector<E>& v, int64_t from, int64_t to)
+{
+    std::vector<E> r;
+    for (const auto& e : v)
+        if (e.tick >= from && e.tick < to) r.push_back (e);
+    return r;
+}
+
+template <typename E>
+void placeCopies (std::vector<E>& dst, const std::vector<E>& picked, int64_t from, int64_t start, int64_t len, int copies)
+{
+    for (int c = 0; c < copies; ++c)
+        for (auto e : picked)
+        {
+            e.tick = e.tick - from + start + c * len;
+            e.pass = -1;
+            dst.push_back (e);
+        }
+    sortByTick (dst);
+}
+
+template <typename E>
+void eraseRange (std::vector<E>& v, int64_t from, int64_t to)
+{
+    v.erase (std::remove_if (v.begin(), v.end(), [&] (const E& e) { return e.tick >= from && e.tick < to; }), v.end());
+}
+
+template <typename E>
+void shiftFrom (std::vector<E>& v, int64_t at, int64_t by)
+{
+    for (auto& e : v)
+        if (e.tick >= at) e.tick += by;
+}
+} // namespace
+
 void EditSequenceScreen::doEvents()
 {
     auto& M = machine;
@@ -287,7 +332,19 @@ void EditSequenceScreen::doEvents()
                 dt.events.push_back (e);
             }
         sortEvents (dt);
-        if (! picked.empty())
+        // with Notes: ALL the other MIDI events and mixer changes go along
+        bool others = false;
+        if (noteFilter < 0)
+        {
+            const auto& st = src.tracks[(size_t) srcTrack];
+            const auto midi = pickRange (st.midiEvents, from, to);
+            const auto mix = pickRange (st.mixEvents, from, to);
+            if (! merge) { eraseRange (dt.midiEvents, start, end); eraseRange (dt.mixEvents, start, end); }
+            placeCopies (dt.midiEvents, midi, from, start, len, copies);
+            placeCopies (dt.mixEvents, mix, from, start, len, copies);
+            others = ! midi.empty() || ! mix.empty();
+        }
+        if (! picked.empty() || others)
         {
             dt.used = dst.used = true;
             dst.bars = juce::jmin (999, juce::jmax (dst.bars, dst.barAt (end - 1) + 1));
@@ -335,10 +392,16 @@ void EditSequenceScreen::doBars()
 
     // collect first: source and destination may be the same sequence
     std::array<std::vector<NoteEvent>, 64> picked;
+    std::array<std::vector<MidiEvent>, 64> pickedMidi;
+    std::array<std::vector<MixEvent>, 64> pickedMix;
     for (int t = 0; t < 64; ++t)
+    {
         for (const auto& e : src.tracks[(size_t) t].events)
             if (e.tick >= from && e.tick < to)
                 picked[(size_t) t].push_back (e);
+        pickedMidi[(size_t) t] = pickRange (src.tracks[(size_t) t].midiEvents, from, to);
+        pickedMix[(size_t) t] = pickRange (src.tracks[(size_t) t].mixEvents, from, to);
+    }
 
     for (int t = 0; t < 64; ++t)
     {
@@ -346,6 +409,10 @@ void EditSequenceScreen::doBars()
         for (auto& e : dt.events)
             if (e.tick >= insertAt)
                 e.tick += insertLen;
+        shiftFrom (dt.midiEvents, insertAt, insertLen);
+        shiftFrom (dt.mixEvents, insertAt, insertLen);
+        placeCopies (dt.midiEvents, pickedMidi[(size_t) t], from, insertAt, chunk, barCopies);
+        placeCopies (dt.mixEvents, pickedMix[(size_t) t], from, insertAt, chunk, barCopies);
         for (int c = 0; c < barCopies; ++c)
             for (auto e : picked[(size_t) t])
             {

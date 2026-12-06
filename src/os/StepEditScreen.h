@@ -33,7 +33,11 @@ public:
 
 private:
     std::vector<int> eventsHere();          // indices into the track's events at Now:
-    NoteEvent* selected();                  // the event of the selected row, if any
+    NoteEvent* selected();                  // the note of the selected row, if any
+    std::vector<int> midiHere();            // indices into the track's other MIDI events at Now: (View: ALL EVENTS)
+    MidiEvent* selectedMidi();              // the MIDI event of the selected row, if any
+    int itemCount();                        // rows: the notes, then the other MIDI events
+    int maxCol();                           // the last column of the selected row
     int64_t now() const;
     int grid() const;
     void moveNow (int64_t t);
@@ -41,7 +45,7 @@ private:
     int row = 0;      // 0 = View / Now line, 1..4 = event rows
     int col = 1;      // row 0: 0 View, 1 Now; event rows: 0 N, 1 Tun, 2 D, 3 V
     int first = 0;    // first event shown (scrolling)
-    int viewNotesOnly = 0; // 0 = ALL EVENTS, 1 = NOTES (only note events exist for now)
+    int viewNotesOnly = 0; // 0 = ALL EVENTS, 1 = NOTES
 
     struct Held { int64_t tick; double startMs; int eventTick; int note; };
     std::map<int, Held> held;               // pad -> note being step-entered

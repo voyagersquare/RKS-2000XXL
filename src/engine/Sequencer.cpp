@@ -153,7 +153,7 @@ Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 9
             for (int t = 0; t < 64; ++t)
             {
                 const auto& src = sq.tracks[(size_t) t];
-                if (! src.used && src.events.empty())
+                if (! src.used && src.events.empty() && src.midiEvents.empty())
                     continue;
                 if (trackStatus == 1 && ! src.on)
                     continue;
@@ -189,12 +189,20 @@ Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 9
                         c.pass = -1;
                         d.events.push_back (c);
                     }
+                for (const auto& e : src.midiEvents)
+                    if (e.tick < len) { auto c = e; c.tick += offset; c.pass = -1; d.midiEvents.push_back (c); }
+                for (const auto& e : src.mixEvents)
+                    if (e.tick < len) { auto c = e; c.tick += offset; c.pass = -1; d.mixEvents.push_back (c); }
             }
             offset += len;
         }
     }
     for (auto& t : out.tracks)
+    {
         std::stable_sort (t.events.begin(), t.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick; });
+        std::stable_sort (t.midiEvents.begin(), t.midiEvents.end(), [] (const MidiEvent& a, const MidiEvent& b) { return a.tick < b.tick; });
+        std::stable_sort (t.mixEvents.begin(), t.mixEvents.end(), [] (const MixEvent& a, const MixEvent& b) { return a.tick < b.tick; });
+    }
     out.bars = juce::jlimit (1, 999, (int) barSigs.size());
     for (int b = 0; b < out.bars; ++b)
         out.changeTsig (b, b, barSigs[(size_t) b].first, barSigs[(size_t) b].second);
@@ -511,7 +519,18 @@ void Sequencer::playTracks (Sequence& sq, int64_t t, int samplePos, bool second)
                 if (second || mi->pass < pass || ti != currentTrack || mode == RecMode::none)
                     onMixEvent (tr.drum, mi->note, mi->param, mi->value);
         }
-        if (! tr.used || ! tr.on || tr.events.empty() || (! second && soloTrack >= 0 && ti != soloTrack))
+        if (! tr.used || ! tr.on || (! second && soloTrack >= 0 && ti != soloTrack))
+            continue;
+        // pitch bend, controllers, program changes, pressure: to the track's MIDI OUT
+        if (! tr.midiEvents.empty() && tr.midiOut > 0)
+        {
+            auto mi = std::lower_bound (tr.midiEvents.begin(), tr.midiEvents.end(), t,
+                                        [] (const MidiEvent& e, int64_t v) { return e.tick < v; });
+            for (; mi != tr.midiEvents.end() && mi->tick == t; ++mi)
+                if (second || mi->pass < pass || ti != currentTrack || mode == RecMode::none)
+                    emitToTrackOut (tr, mi->toMessage (1), samplePos);
+        }
+        if (tr.events.empty())
             continue;
         auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
                                     [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
@@ -594,6 +613,10 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
             return false;
         });
         cur.events.erase (newEnd, last);
+        if (mode == RecMode::rec && ! eraseHeld.load())
+            cur.midiEvents.erase (std::remove_if (cur.midiEvents.begin(), cur.midiEvents.end(),
+                                                  [&] (const MidiEvent& e) { return e.tick == t && e.pass < pass; }),
+                                  cur.midiEvents.end());
         if (mode == RecMode::rec && ! eraseHeld.load())
             cur.mixEvents.erase (std::remove_if (cur.mixEvents.begin(), cur.mixEvents.end(),
                                                  [&] (const MixEvent& e) { return e.tick == t && e.pass < pass; }),
@@ -680,6 +703,23 @@ void Sequencer::handleExternal (const juce::MidiMessage& m, int samplePos, Seque
         if (thru != 2) { portBuf[1].addEvent (m, samplePos); outActivity.fetch_or (uint64_t (1) << (ch + 15)); }
     }
 
+    // recording: the other MIDI messages go onto the current track (like the notes)
+    auto recordEvent = [&]
+    {
+        MidiEvent e;
+        if (! MidiEvent::fromMessage (m, e) || ! playing.load() || getRecMode() == RecMode::none
+            || countInLeft.load() > 0 || eraseHeld.load())
+            return;
+        const int64_t t = tick.load();
+        if (! punchAllows (t))
+            return;
+        e.tick = t;
+        e.pass = pass;
+        auto& cur = sq.tracks[(size_t) currentTrack];
+        cur.insertMidi (e);
+        cur.used = sq.used = true;
+    };
+
     if (m.isProgramChange() && progChangeToSeq.load())
     {
         // program change n selects sequence n (queued as the next one while playing)
@@ -696,7 +736,10 @@ void Sequencer::handleExternal (const juce::MidiMessage& m, int samplePos, Seque
     if (m.isSustainPedalOn() || m.isSustainPedalOff())
     {
         if (! sustainToDuration.load())
+        {
+            recordEvent();   // recorded as a controller
             return;
+        }
         sustainDown = m.isSustainPedalOn();
         if (! sustainDown)
             for (int n = 0; n < 128; ++n)
@@ -707,6 +750,9 @@ void Sequencer::handleExternal (const juce::MidiMessage& m, int samplePos, Seque
                 }
         return;
     }
+    // (an external NOTE VARIATION slider moves the slider and is not recorded)
+    if (! m.isNoteOnOrOff() && ! (m.isController() && m.getControllerNumber() == nvCtrl.load()))
+        recordEvent();
     if (m.isNoteOn())
         sustained[(size_t) m.getNoteNumber()] = false;
     const bool deferOff = m.isNoteOff() && sustainDown && sustainToDuration.load();

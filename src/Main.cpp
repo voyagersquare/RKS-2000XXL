@@ -40,17 +40,65 @@ public:
         setConstrainer (&constrainer);
         setResizable (true, true);
 
-        const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds;
-        int h = (int) (area.getHeight() * 0.9);
-        int w = (int) (h * aspect);
-        if (w > area.getWidth() * 0.95) { w = (int) (area.getWidth() * 0.95); h = (int) (w / aspect); }
-        centreWithSize (w, h + menuBarHeight);
+        content->onToggleFullScreen = [this] { toggleFullScreen(); };
+        content->isFullScreen = [this] { return fullScreen; };
+        content->onWindowSize = [this] (float part) { setSizePreset (part); };
+
+        // the last size and place, else ~90 % of the screen height
+        const auto saved = content->getSettings().getValue ("windowState");
+        if (saved.isEmpty() || ! restoreWindowStateFromString (saved))
+            setSizePreset (0.9f);
         setVisible (true);
+        if (content->getSettings().getBoolValue ("fullScreen", false))
+            toggleFullScreen();
     }
 
     ~MainWindow() override
     {
+        if (fullScreen)
+            juce::Desktop::getInstance().setKioskModeComponent (nullptr, false);
+        else
+            mainComponent->getSettings().setValue ("windowState", getWindowStateAsString());
+        mainComponent->getSettings().setValue ("fullScreen", fullScreen);
+        mainComponent->getSettings().saveIfNeeded();
         setMenuBar (nullptr);
+    }
+
+    // F12 / View menu: the whole screen (the panel keeps its proportions, black around it)
+    void toggleFullScreen()
+    {
+        auto& desktop = juce::Desktop::getInstance();
+        if (! fullScreen)
+        {
+            mainComponent->getSettings().setValue ("windowState", getWindowStateAsString());
+            setConstrainer (nullptr);
+            desktop.setKioskModeComponent (this, false);
+            fullScreen = true;
+        }
+        else
+        {
+            desktop.setKioskModeComponent (nullptr, false);
+            fullScreen = false;
+            setConstrainer (&constrainer);
+            const auto saved = mainComponent->getSettings().getValue ("windowState");
+            if (saved.isEmpty() || ! restoreWindowStateFromString (saved))
+                setSizePreset (0.9f);
+        }
+    }
+
+    // a part of the screen height (0 = keep the size, only centre the window)
+    void setSizePreset (float part)
+    {
+        if (fullScreen)
+            toggleFullScreen();
+        const float aspect = mainComponent->getAspectRatio();
+        const auto area = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) != nullptr
+                              ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds())->userBounds
+                              : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds;
+        int h = part > 0.0f ? (int) (area.getHeight() * part) - menuBarHeight : getHeight() - menuBarHeight;
+        int w = (int) (h * aspect);
+        if (w > area.getWidth() * 0.95) { w = (int) (area.getWidth() * 0.95); h = (int) (w / aspect); }
+        setBounds (juce::Rectangle<int> (w, h + menuBarHeight).withCentre (area.getCentre().toInt()));
     }
 
     void closeButtonPressed() override
@@ -63,6 +111,7 @@ public:
 private:
     static constexpr int menuBarHeight = 24;
     MainComponent* mainComponent = nullptr;
+    bool fullScreen = false;
     PanelConstrainer constrainer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)

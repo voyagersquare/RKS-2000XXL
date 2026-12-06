@@ -780,6 +780,114 @@ void testDumpAndMix()
         CHECK (got[0] == (std::array<int, 4> { 2, 40, 0, 55 }) && got[1] == (std::array<int, 4> { 2, 40, 1, -20 }));
 }
 
+void testMidiEvents()
+{
+    // pitch bend / controllers / program changes from MIDI IN are recorded and played to the track's MIDI OUT
+    auto qPtr = std::make_unique<Sequencer>(); auto& q = *qPtr;
+    q.prepare (44100.0, 512);
+    auto& s = q.sequences[0];
+    s.used = true; s.bars = 1;
+    s.tracks[0].used = true; s.tracks[0].midiOut = 3;   // A3
+    q.play (true, Sequencer::RecMode::overdub);
+    juce::MidiBuffer mb, ext;
+    for (int b = 0; b < 20; ++b)
+    {
+        mb.clear(); ext.clear();
+        if (b == 5) ext.addEvent (juce::MidiMessage::controllerEvent (1, 7, 99), 0);
+        if (b == 8) ext.addEvent (juce::MidiMessage::pitchWheel (1, 12000), 0);
+        if (b == 9) ext.addEvent (juce::MidiMessage::programChange (1, 5), 0);
+        q.process (mb, 512, &ext);
+    }
+    const auto& me = s.tracks[0].midiEvents;
+    CHECK (me.size() == 3);
+    if (me.size() == 3)
+    {
+        CHECK (me[0].type == MidiEvent::control && me[0].data1 == 7 && me[0].data2 == 99);
+        CHECK (me[1].type == MidiEvent::pitchBend && me[1].data1 == 12000);
+        CHECK (me[2].type == MidiEvent::program && me[2].data1 == 5);
+        CHECK (me[0].tick < me[1].tick);
+    }
+    q.stop();
+    mb.clear(); q.process (mb, 512);
+    q.play (true);
+    int cc = 0, pb = 0, pc = 0;
+    for (int b = 0; b < 40; ++b)
+    {
+        mb.clear(); q.process (mb, 512);
+        for (const auto meta : q.getMidiOut (0))
+        {
+            const auto m = meta.getMessage();
+            if (m.getChannel() != 3) continue;
+            if (m.isController() && m.getControllerValue() == 99) ++cc;
+            if (m.isPitchWheel() && m.getPitchWheelValue() == 12000) ++pb;
+            if (m.isProgramChange() && m.getProgramChangeNumber() == 5) ++pc;
+        }
+    }
+    CHECK (cc == 1 && pb == 1 && pc == 1);
+
+    // .MID keeps them
+    Sequence back;
+    CHECK (mpcfile::readMid (mpcfile::writeMid (s), back));
+    CHECK (back.tracks[0].midiEvents.size() == 3);
+}
+
+void testSoundTools()
+{
+    namespace se = soundedit;
+    const auto s = sine (20000, 1, 44100.0);
+    auto crushed = se::bitReduce (s, 2, 4, false, 100);
+    bool held = true, levels = true;
+    for (int i = 0; i < crushed.numFrames(); ++i)
+    {
+        const float v = crushed.data.getSample (0, i);
+        held = held && v == crushed.data.getSample (0, i - i % 4);
+        levels = levels && std::abs (v * 2.0f - std::round (v * 2.0f)) < 1.0e-6f;   // steps of 1/2
+    }
+    CHECK (held && levels && crushed.numFrames() == s.numFrames());
+    auto dry = se::bitReduce (s, 2, 4, false, 0);
+    CHECK (std::abs (dry.data.getSample (0, 123) - s.data.getSample (0, 123)) < 1.0e-6f);
+
+    auto crossings = [] (const Sample& x)
+    {
+        int n = 0;
+        for (int i = 1; i < x.numFrames(); ++i)
+            n += (x.data.getSample (0, i - 1) < 0.0f) != (x.data.getSample (0, i) < 0.0f) ? 1 : 0;
+        return n;
+    };
+    auto longer = se::stretchWide (s, 300.0, 0);
+    CHECK (std::abs (longer.numFrames() - 60000) < 200);
+    auto shorter = se::stretchWide (s, 30.0, 0);
+    CHECK (std::abs (shorter.numFrames() - 6000) < 100);
+    auto up = se::pitchShift (s, 12.0, 0);
+    CHECK (std::abs (up.numFrames() - s.numFrames()) < 200);
+    const double ratio = (double) crossings (up) / juce::jmax (1, crossings (s));
+    CHECK (ratio > 1.8 && ratio < 2.2);
+    auto fast = se::speed (s, 2.0, 1);
+    CHECK (std::abs (fast.numFrames() - 10000) < 10 && fast.sampleRate == s.sampleRate);
+
+    // vintage: the outputs are 16-bit values
+    auto smpPtr = std::make_unique<Sampler>(); auto& smp = *smpPtr;
+    smp.prepare (44100.0, 512);
+    smp.vintage = true;
+    auto snd = std::make_shared<Sample> (sine (20000, 1, 44100.0));
+    for (int i = 0; i < snd->numFrames(); ++i) snd->data.setSample (0, i, snd->data.getSample (0, i) * 0.7f + 0.00001234f);
+    smp.preview (snd);
+    juce::AudioBuffer<float> out (2, 512);
+    juce::MidiBuffer none;
+    bool words = true, sound = false;
+    for (int b = 0; b < 8; ++b)
+    {
+        smp.process (out, none);
+        for (int i = 0; i < 512; ++i)
+        {
+            const float v = out.getSample (0, i);
+            sound = sound || v != 0.0f;
+            words = words && v * 32768.0f == std::round (v * 32768.0f);
+        }
+    }
+    CHECK (sound && words);
+}
+
 void testPadLights()
 {
     auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr;
@@ -800,6 +908,8 @@ int main()
     testAllRoundTrip();
     testBarTsigAndTempo();
     testDumpAndMix();
+    testMidiEvents();
+    testSoundTools();
     testProject();
     testPrograms();
     testSoundEdit();

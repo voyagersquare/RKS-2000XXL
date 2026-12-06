@@ -40,6 +40,7 @@ public:
     void chooseDiskFolder();
     void showMidiSettings();
     void showSampling();
+    void showSoundTools();
     void showKeyboardHelp();
     void showAbout();
 
@@ -48,6 +49,11 @@ public:
     void quitRequested();
 
     std::function<void (const juce::String& title)> onTitleChanged;
+    // the window (View menu): full screen and size presets; it keeps its place in the settings
+    std::function<void()> onToggleFullScreen;
+    std::function<bool()> isFullScreen;
+    std::function<void (float screenHeightPart)> onWindowSize;
+    juce::PropertiesFile& getSettings() { return *settings; }
 
     // MIDI OUT A / B devices (identifier, empty = none)
     void setMidiOutput (int port, const juce::String& identifier);

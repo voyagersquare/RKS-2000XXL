@@ -94,7 +94,7 @@ void Voice::quickRelease()
         stage = Stage::release;
 }
 
-void Voice::renderAdd (float* left, float* right, int numFrames)
+void Voice::renderAdd (float* left, float* right, int numFrames, bool vintage)
 {
     if (! active)
         return;
@@ -164,8 +164,19 @@ void Voice::renderAdd (float* left, float* right, int numFrames)
             return ((c3 * t + c2) * t + c1) * t + y1;
         };
 
-        float l = hermite (chL[i0], chL[i1], chL[i2], chL[i3]);
-        float r = s.isStereo() ? hermite (chR[i0], chR[i1], chR[i2], chR[i3]) : l;
+        float l, r;
+        if (vintage)
+        {
+            // the sound as 16-bit words, read with straight-line interpolation
+            auto w16 = [] (float v) { return std::round (juce::jlimit (-1.0f, 1.0f, v) * 32767.0f) / 32767.0f; };
+            l = w16 (chL[i1]) + (w16 (chL[i2]) - w16 (chL[i1])) * t;
+            r = s.isStereo() ? w16 (chR[i1]) + (w16 (chR[i2]) - w16 (chR[i1])) * t : l;
+        }
+        else
+        {
+            l = hermite (chL[i0], chL[i1], chL[i2], chL[i3]);
+            r = s.isStereo() ? hermite (chR[i0], chR[i1], chR[i2], chR[i3]) : l;
+        }
 
         // ---- filter (TPT state variable, low-pass, 12 dB/oct)
         if (filterOn)

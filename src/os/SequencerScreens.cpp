@@ -298,7 +298,7 @@ void TimingCorrectScreen::onFunction (int f)
     auto& q = M.sequencer;
     auto& sq = M.seq();
     auto& tr = M.track();
-    const int64_t from = (int64_t) fromBar * sq.ticksPerBar(), to = (int64_t) toBar * sq.ticksPerBar();
+    const int64_t from = sq.barStart (fromBar), to = sq.barStart (toBar);
     const int64_t len = sq.lengthTicks();
     for (auto& e : tr.events)
         if (e.tick >= from && e.tick < to && (noteFilter < 0 || e.note == noteFilter))

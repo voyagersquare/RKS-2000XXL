@@ -6,6 +6,7 @@
 #include "os/Project.h"
 #include "engine/SoundEdit.h"
 #include "engine/MpcFiles.h"
+#include "engine/Sequencer.h"
 
 #include <iostream>
 
@@ -644,7 +645,134 @@ void testRecorder()
 }
 } // namespace
 
+// SAVE ALL (.ALL) and loading it back: sequences, notes, tracks, songs
+void testAllRoundTrip()
+{
+    Sequencer sq;
+    auto& a = sq.sequences[0];
+    a.used = true; a.name = "Groove"; a.tempo = 93.5; a.bars = 3; a.tsigNum = 3; a.tsigDen = 4; a.loop = false;
+    auto& t = a.tracks[2];
+    t.used = true; t.name = "Kicks"; t.drum = 1; t.veloRatio = 120; t.on = false;
+    t.insert ({ 0, 37, 100, 24, -1, 0, 0 });
+    t.insert ({ 300, 40, 64, 1500, -1, -40, 0 });   // long note, tuning -40
+    t.insert ({ 700, 45, 127, 10, -1, 30, 3 });     // filter +30
+    auto& b = sq.sequences[5];
+    b.used = true; b.name = "Fill"; b.bars = 1;
+    b.tracks[0].used = true;
+    b.tracks[0].insert ({ 96, 38, 90, 48, -1, 0, 0 });
+    auto& sg = sq.songs[1];
+    sg.used = true; sg.name = "Tune"; sg.steps = { { 0, 2 }, { 5, 1 } }; sg.loop = true; sg.lastLoopStep = 1;
+
+    const auto mb = mpcfile::writeAll (sq);
+    CHECK ((mb.getSize() - (2064 + 99 * 18 + 20 * 528)) % 16 == 0);
+    std::array<Sequence, 99> seqs;
+    CHECK (mpcfile::readAll (mb, seqs));
+    CHECK (seqs[0].used && seqs[0].name.trim() == "Groove");
+    CHECK (std::abs (seqs[0].tempo - 93.5) < 0.01);
+    CHECK (seqs[0].bars == 3 && seqs[0].tsigNum == 3 && seqs[0].tsigDen == 4 && ! seqs[0].loop);
+    const auto& rt = seqs[0].tracks[2];
+    CHECK (rt.used && rt.name.trim() == "Kicks" && rt.drum == 1 && rt.veloRatio == 120 && ! rt.on);
+    CHECK (rt.events.size() == 3);
+    if (rt.events.size() == 3)
+    {
+        CHECK (rt.events[1].tick == 300 && rt.events[1].note == 40 && rt.events[1].velocity == 64);
+        CHECK (rt.events[1].duration == 1500 && rt.events[1].tune == -40 && rt.events[1].varType == 0);
+        CHECK (rt.events[2].varType == 3 && rt.events[2].tune == 30);
+    }
+    CHECK (seqs[5].used && seqs[5].tracks[0].events.size() == 1);
+    CHECK (! seqs[1].used);
+    std::array<Song, 20> songs;
+    CHECK (mpcfile::readAllSongs (mb, songs));
+    CHECK (songs[1].used && songs[1].name.trim() == "Tune" && songs[1].steps.size() == 2 && songs[1].loop);
+    if (songs[1].steps.size() == 2)
+        CHECK (songs[1].steps[0].reps == 2 && songs[1].steps[1].seq == 5);
+    CHECK (! songs[0].used);
+}
+
 // every note on counts for the pad lights, sound or not (drum = MIDI channel)
+void testBarTsigAndTempo()
+{
+    Sequence s;
+    s.used = true; s.bars = 4; s.tempo = 100.0;
+    s.tracks[0].used = true;
+    s.tracks[0].insert ({ 0, 37, 100, 24, -1, 0, 0 });
+    s.tracks[0].insert ({ 384 + 300, 38, 100, 24, -1, 0, 0 });   // bar 2, beat 4: lost when bar 2 becomes 3/4
+    s.tracks[0].insert ({ 768 + 10, 39, 100, 24, -1, 0, 0 });    // bar 3: moves 96 earlier
+    s.tempoChanges.push_back ({ 1152, 1500 });                    // bar 4: 150 %
+    s.applyTsig (1, 1, 3, 4);
+    CHECK (s.hasBarTsig() && s.numOf (1) == 3 && s.numOf (0) == 4 && s.numOf (2) == 4);
+    CHECK (s.barStart (2) == 384 + 288 && s.lengthTicks() == 384 * 3 + 288);
+    CHECK (s.tracks[0].events.size() == 2);
+    if (s.tracks[0].events.size() == 2)
+        CHECK (s.tracks[0].events[1].tick == 768 + 10 - 96);
+    CHECK (s.tempoChanges.size() == 1 && s.tempoChanges[0].tick == 1152 - 96);
+    CHECK (s.barAt (384 + 287) == 1 && s.barAt (384 + 288) == 2);
+    int bar, beat, clock;
+    s.split (384 + 288 + 100, bar, beat, clock);
+    CHECK (bar == 2 && beat == 1 && clock == 4);
+    CHECK (s.join (bar, beat, clock) == 384 + 288 + 100);
+    CHECK (std::abs (s.tempoAt (0) - 100.0) < 1e-9 && std::abs (s.tempoAt (1152 - 96) - 150.0) < 1e-9);
+    s.tempoChangeOn = false;
+    CHECK (std::abs (s.tempoAt (2000) - 100.0) < 1e-9);
+    s.tempoChangeOn = true;
+    // back to 4/4: one signature again
+    s.applyTsig (1, 1, 4, 4);
+    CHECK (! s.hasBarTsig() && s.lengthTicks() == 384 * 4);
+
+    // MIDI file keeps the bar signatures and the tempo changes
+    s.applyTsig (2, 3, 7, 8);
+    const auto mid = mpcfile::writeMid (s);
+    Sequence m;
+    CHECK (mpcfile::readMid (mid, m));
+    CHECK (m.bars == 4 && m.numOf (0) == 4 && m.numOf (2) == 7 && m.denOf (3) == 8);
+    CHECK (m.tempoChanges.size() == 1 && m.tempoChanges[0].ratio == 1500);
+
+    // .ALL keeps the bar signatures
+    Sequencer sq;
+    sq.sequences[0] = s;
+    std::array<Sequence, 99> seqs;
+    CHECK (mpcfile::readAll (mpcfile::writeAll (sq), seqs));
+    CHECK (seqs[0].bars == 4 && seqs[0].numOf (1) == 4 && seqs[0].numOf (2) == 7 && seqs[0].denOf (3) == 8);
+    CHECK (seqs[0].lengthTicks() == s.lengthTicks());
+}
+
+void testDumpAndMix()
+{
+    // a dump survives the trip through system exclusive messages
+    juce::MemoryBlock data;
+    for (int i = 0; i < 1000; ++i) { const auto b = (uint8_t) (i * 37 + 200); data.append (&b, 1); }
+    const auto msgs = sysexdump::encode (sysexdump::sequence, 7, data);
+    CHECK (msgs.size() == 4);
+    sysexdump::Receiver rx;
+    int done = 0;
+    for (const auto& m : msgs)
+    {
+        for (int i = 0; i < m.getSysExDataSize(); ++i) CHECK (m.getSysExData()[i] < 0x80);
+        done += rx.add (m) ? 1 : 0;
+    }
+    CHECK (done == 1 && rx.index == 7 && rx.kind == 0 && rx.data == data);
+    // a lost part spoils the dump
+    sysexdump::Receiver rx2;
+    CHECK (! rx2.add (msgs[0]) && ! rx2.add (msgs[2]) && ! rx2.add (msgs[3]));
+
+    // recorded mixer changes play back
+    Sequencer q;
+    q.prepare (44100.0, 512);
+    auto& s = q.sequences[0];
+    s.used = true; s.bars = 1;
+    s.tracks[0].used = true; s.tracks[0].drum = 2;
+    s.tracks[0].insertMix ({ 10, 40, 0, 55, -1 });
+    s.tracks[0].insertMix ({ 20, 40, 1, -20, -1 });
+    std::vector<std::array<int, 4>> got;
+    q.onMixEvent = [&got] (int d, int n, int p, int v) { got.push_back ({ d, n, p, v }); };
+    q.play (true);
+    juce::MidiBuffer mb;
+    for (int b = 0; b < 40; ++b) { mb.clear(); q.process (mb, 512); }
+    CHECK (got.size() >= 2);
+    if (got.size() >= 2)
+        CHECK (got[0] == (std::array<int, 4> { 2, 40, 0, 55 }) && got[1] == (std::array<int, 4> { 2, 40, 1, -20 }));
+}
+
 void testPadLights()
 {
     Sampler s;
@@ -662,6 +790,9 @@ void testPadLights()
 int main()
 {
     testPadLights();
+    testAllRoundTrip();
+    testBarTsigAndTempo();
+    testDumpAndMix();
     testProject();
     testPrograms();
     testSoundEdit();

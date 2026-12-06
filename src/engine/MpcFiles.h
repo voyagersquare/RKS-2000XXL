@@ -6,6 +6,8 @@
 #include <functional>
 #include <optional>
 
+namespace rks { class Sequencer; }
+
 namespace rks::mpcfile
 {
 
@@ -54,5 +56,7 @@ juce::MemoryBlock writeMid (const Sequence& s);
 bool readAll (const juce::MemoryBlock& data, std::array<Sequence, 99>& out);
 // ---- ALL: the 20 songs (unused ones get `defaultName` + number)
 bool readAllSongs (const juce::MemoryBlock& data, std::array<Song, 20>& out, const juce::String& defaultName = "Song");
+// ---- ALL: write all sequences, songs and the sequencer settings, like the MPC's SAVE ALL
+juce::MemoryBlock writeAll (const rks::Sequencer& sq);
 
 } // namespace rks::mpcfile

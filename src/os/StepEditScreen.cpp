@@ -122,7 +122,12 @@ void StepEditScreen::onWheel (int steps)
     if (row == 0)
     {
         if (col == 0) viewNotesOnly = steps > 0 ? 1 : 0;
-        else moveNow (now() + (int64_t) steps * (M.isShiftHeld() ? M.seq().ticksPerBar() : grid()));
+        else if (M.isShiftHeld())
+        {
+            const auto& sq = M.seq();
+            moveNow (sq.barStart (juce::jmax (0, sq.barAt (now()) + steps)));
+        }
+        else moveNow (now() + (int64_t) steps * grid());
     }
     else if (auto* e = selected())
     {

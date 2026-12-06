@@ -228,12 +228,15 @@ SongScreen::SongScreen (Machine& m) : FieldScreen (m)
         [&q] (int v) { if (q.isPlaying()) return; q.currentSong = juce::jlimit (1, Sequencer::numSongs, v) - 1; q.selectSongStep (0); } });
 
     Field now;
-    now.label = "Now:"; now.x = 168; now.y = 0; now.width = 9; now.selectable = false;
+    now.label = "Now:"; now.x = 168; now.y = 0; now.width = 9;
     now.text = [&q]
     {
         const auto pos = q.positionString();
         return juce::String (pos.substring (0, 3).getIntValue() + q.songBarsBefore()).paddedLeft ('0', 3) + pos.substring (3);
     };
+    // the wheel moves through the bars of the whole song (stopped)
+    now.wheel = [&q] (int d) { if (! q.isPlaying()) q.locateSongBar (q.songBar() + d); };
+    now.numeric = [&q] (int v) { if (! q.isPlaying()) q.locateSongBar (juce::jmax (1, v) - 1); };
     fields.push_back (now);
 
     fields.push_back ({ "TEMPO:", 6, 13, 3,

@@ -258,8 +258,7 @@ void EditSequenceScreen::doEvents()
     auto& M = machine;
     auto& seqs = M.sequencer.sequences;
     auto& src = seqs[(size_t) srcSeq];
-    const int64_t tpb = src.ticksPerBar();
-    const int64_t from = fromBar * tpb, to = toBar * tpb;
+    const int64_t from = src.barStart (fromBar), to = src.barStart (toBar);
     auto inRange = [&] (const NoteEvent& e) { return e.tick >= from && e.tick < to && (noteFilter < 0 || e.note == noteFilter); };
 
     if (srcSeq == M.sequencer.currentSeq || dstSeq == M.sequencer.currentSeq)
@@ -274,7 +273,7 @@ void EditSequenceScreen::doEvents()
         auto& dst = seqs[(size_t) dstSeq];
         auto& dt = dst.tracks[(size_t) dstTrack];
         const int64_t len = to - from;
-        const int64_t start = startBar * dst.ticksPerBar();
+        const int64_t start = dst.barStart (startBar);
         const int64_t end = start + len * copies;
         if (! merge)
             dt.events.erase (std::remove_if (dt.events.begin(), dt.events.end(),
@@ -291,7 +290,7 @@ void EditSequenceScreen::doEvents()
         if (! picked.empty())
         {
             dt.used = dst.used = true;
-            dst.bars = juce::jmax (dst.bars, (int) ((end + dst.ticksPerBar() - 1) / dst.ticksPerBar()));
+            dst.bars = juce::jmin (999, juce::jmax (dst.bars, dst.barAt (end - 1) + 1));
         }
         return;
     }
@@ -325,11 +324,14 @@ void EditSequenceScreen::doBars()
     if (barsTo == M.sequencer.currentSeq)
         M.takeUndoSnapshot();
 
-    const int64_t stpb = src.ticksPerBar(), dtpb = dst.ticksPerBar();
-    const int64_t from = (firstBar - 1) * stpb, to = lastBar * stpb;
+    // the copied bars keep their own time signatures (they are inserted with them)
+    const int64_t from = src.barStart (firstBar - 1), to = src.barStart (lastBar);
     const int nBars = lastBar - firstBar + 1;
-    const int64_t insertAt = juce::jmin<int64_t> (afterBar, dst.bars) * dtpb;
-    const int64_t insertLen = (int64_t) nBars * dtpb * barCopies;
+    const int at = juce::jmin (afterBar, dst.bars);
+    const int64_t insertAt = dst.barStart (at);
+    const int64_t chunk = to - from;
+    const int64_t insertLen = chunk * barCopies;
+    const auto sigs = src.sigsOf (firstBar - 1, lastBar);
 
     // collect first: source and destination may be the same sequence
     std::array<std::vector<NoteEvent>, 64> picked;
@@ -347,7 +349,7 @@ void EditSequenceScreen::doBars()
         for (int c = 0; c < barCopies; ++c)
             for (auto e : picked[(size_t) t])
             {
-                e.tick = insertAt + (e.tick - from) * dtpb / stpb + (int64_t) c * nBars * dtpb;
+                e.tick = insertAt + (e.tick - from) + (int64_t) c * chunk;
                 e.pass = -1;
                 dt.events.push_back (e);
             }
@@ -358,7 +360,10 @@ void EditSequenceScreen::doBars()
             if (! src.tracks[(size_t) t].name.isEmpty() && ! dst.used) dt.name = src.tracks[(size_t) t].name;
         }
     }
+    for (int c = 0; c < barCopies; ++c)
+        dst.insertBarSigs (at, sigs);
     dst.bars = juce::jmin (999, dst.bars + nBars * barCopies);
+    if ((int) dst.barTsig.size() > dst.bars) dst.barTsig.resize ((size_t) dst.bars);
     dst.used = true;
 }
 

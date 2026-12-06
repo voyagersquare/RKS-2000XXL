@@ -69,7 +69,12 @@ public:
     void setTempo (double bpm);
     void selectSequence (int index);
 
-    int padBank = 0;        // A..D
+    int padBank = 0;
+    // Count/Metronome "Wait for key": REC / OVERDUB + PLAY waits for the first pad
+    bool waitingForKey = false, waitingFromStart = false;
+    // the metronome's DRUM sound: the notes of its accent / normal pads (call after changes)
+    void updateClickNotes();
+        // A..D
     int lcdContrast = 10;   // OTHER > Contrast: 0..20
     // OTHER > INIT: every setting back to its default (sounds, programs and sequences stay)
     void initAllParameters();
@@ -85,6 +90,9 @@ public:
     void showScreen (std::unique_ptr<Screen> s);
     void openWindow (std::unique_ptr<Screen> w);   // over the current screen
     void closeWindow();                            // back to the screen below
+    // MIDI/SYNC DUMP: loads the dumps that came in (called often from the UI; does nothing if none)
+    void pollDumps();
+    juce::String dumpStatus;   // the last dump sent / received, shown on the DUMP page
     void requestRedraw() { lcdDirty = true; if (onStateChanged) onStateChanged(); }
 
 private:

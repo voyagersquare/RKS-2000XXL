@@ -5,6 +5,7 @@
 #include "StepEditScreen.h"
 #include "EditSequenceScreen.h"
 #include "MidiSyncScreens.h"
+#include "SeqWindows.h"
 
 namespace rks
 {
@@ -24,9 +25,9 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
     fields.push_back ({ "Now:", 168, 0, 9,
         [&M] { return M.sequencer.positionString(); },
         [&M] (int d) {
-            const auto bar = M.seq().ticksPerBar();
-            auto t = (M.sequencer.getTick() / bar + d) * bar;
-            M.sequencer.locate (juce::jlimit<int64_t> (0, M.seq().lengthTicks(), t));
+            const auto& sq = M.seq();
+            const auto t = sq.barStart (juce::jmax (0, sq.barAt (M.sequencer.getTick()) + d));
+            M.sequencer.locate (juce::jlimit<int64_t> (0, sq.lengthTicks(), t));
         },
         {} });
 
@@ -47,12 +48,13 @@ MainScreen::MainScreen (Machine& m) : FieldScreen (m)
         {} });
 
     fields.push_back ({ "Tsig:", 186, 10, 5,
-        [&M] { return juce::String (M.seq().tsigNum).paddedLeft (' ', 2) + "/" + juce::String (M.seq().tsigDen).paddedLeft (' ', 2); },
-        [&M] (int d) {
-            // TODO: the real unit opens the "Change Tsig" window (per bar); here it changes the whole sequence
-            M.seq().tsigNum = juce::jlimit (1, 32, M.seq().tsigNum + d);
-           
+        [&M] {
+            // the time signature of the bar the sequencer is in (each bar can have its own)
+            const auto& sq = M.seq();
+            const int bar = juce::jmin (sq.barAt (M.sequencer.getTick()), juce::jmax (0, sq.bars - 1));
+            return juce::String (sq.numOf (bar)).paddedLeft (' ', 2) + "/" + juce::String (sq.denOf (bar)).paddedLeft (' ', 2);
         },
+        [] (int) {},   // changed in the Change Tsig window (OPEN WINDOW)
         {} });
 
     // ---- line 3
@@ -188,9 +190,14 @@ void MainScreen::onFunction (int f)
 
 void MainScreen::onOpenWindow()
 {
-    // TODO: Tempo Change / Count-Metronome windows
     auto& M = machine;
-    if (focus == 4)
+    if (focus == 6)
+        M.openWindow (makeCountMetronomeWindow (M));
+    else if (focus == 5)
+        M.openWindow (makeChangeTsigWindow (M));
+    else if (focus == 2 || focus == 3)
+        M.openWindow (makeTempoChangeWindow (M));
+    else if (focus == 4)
         M.openWindow (std::make_unique<TimingCorrectScreen> (M));
     else if (focus == 0)
         M.openWindow (std::make_unique<NameScreen> (M, M.seq().used ? M.seq().name : juce::String ("Sequence") + two (M.sequencer.currentSeq + 1), 16,

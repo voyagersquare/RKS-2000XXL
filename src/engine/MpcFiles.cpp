@@ -1,5 +1,7 @@
 #include "MpcFiles.h"
+#include "Sequencer.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 
@@ -495,7 +497,16 @@ juce::MemoryBlock writeMid (const Sequence& s)
         t.addEvent (juce::MidiMessage::textMetaEvent (1, juce::String ("LOOP=") + (s.loop ? "ON " : "OFF")
                                                            + " START=000 END=END TEMPO=ON "), 0);
         t.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, s.tempo))), 0);
-        t.addEvent (juce::MidiMessage::timeSignatureMetaEvent (s.tsigNum, s.tsigDen), 0);
+        t.addEvent (juce::MidiMessage::timeSignatureMetaEvent (s.numOf (0), s.denOf (0)), 0);
+        // the bars with another time signature, and the tempo change events
+        for (int b = 1; b < s.bars; ++b)
+            if (s.numOf (b) != s.numOf (b - 1) || s.denOf (b) != s.denOf (b - 1))
+                t.addEvent (juce::MidiMessage::timeSignatureMetaEvent (s.numOf (b), s.denOf (b)), (double) s.barStart (b));
+        if (s.tempoChangeOn)
+            for (const auto& c : s.tempoChanges)
+                t.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, s.tempo * c.ratio / 1000.0))),
+                            (double) c.tick);
+        t.sort();
         t.addEvent (juce::MidiMessage::endOfTrack(), end);
         mf.addTrack (t);
     }
@@ -549,6 +560,8 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
     out.name = "Sequence";
     int64_t lastTick = 0;
     bool tempoSet = false, tsigSet = false;
+    std::vector<std::pair<int64_t, double>> tempoEvents;
+    std::vector<std::pair<int64_t, std::pair<int, int>>> tsigEvents;
     int nextTrack = 0;
 
     for (int ti = 0; ti < mf.getNumTracks(); ++ti)
@@ -590,17 +603,23 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
                     }
                 }
             }
-            else if (m.isTempoMetaEvent() && ! tempoSet)
+            else if (m.isTempoMetaEvent())
             {
-                out.tempo = juce::jlimit (30.0, 300.0, 60.0 / juce::jmax (1.0e-6, m.getTempoSecondsPerQuarterNote()));
+                const double bpm = juce::jlimit (30.0, 300.0, 60.0 / juce::jmax (1.0e-6, m.getTempoSecondsPerQuarterNote()));
+                if (! tempoSet || tick == 0)
+                    out.tempo = bpm;
+                else
+                    tempoEvents.push_back ({ tick, bpm });
                 tempoSet = true;
             }
-            else if (m.isTimeSignatureMetaEvent() && ! tsigSet)
+            else if (m.isTimeSignatureMetaEvent())
             {
                 int n = 4, d = 4;
                 m.getTimeSignatureInfo (n, d);
-                out.tsigNum = juce::jlimit (1, 32, n);
-                out.tsigDen = juce::jlimit (1, 32, d);
+                n = juce::jlimit (1, 32, n);
+                d = juce::jlimit (1, 32, d);
+                if (! tsigSet || tick == 0) { out.tsigNum = n; out.tsigDen = d; }
+                else tsigEvents.push_back ({ tick, { n, d } });
                 tsigSet = true;
             }
             else if (m.isNoteOff() && ! m.isNoteOn() && m.getNoteNumber() < 4 && m.getRawDataSize() >= 3)
@@ -659,7 +678,21 @@ bool readMid (const juce::MemoryBlock& data, Sequence& out)
             if (trackOut >= 0) dst.midiOut = juce::jlimit (0, 32, trackOut);
         }
     }
-    out.bars = (int) juce::jlimit ((int64_t) 1, (int64_t) 999, (lastTick + out.ticksPerBar() - 1) / juce::jmax (1, out.ticksPerBar()));
+    // later time signatures start at a bar: every bar from there on gets it
+    std::sort (tsigEvents.begin(), tsigEvents.end());
+    out.bars = 999;
+    for (const auto& [tick, sig] : tsigEvents)
+    {
+        const int bar = out.barAt (tick);
+        const int last = out.barAt (juce::jmax (lastTick, tick) + 1) + 1;
+        out.changeTsig (bar, juce::jmin (998, last), sig.first, sig.second);
+    }
+    out.bars = (int) juce::jlimit (1, 999, out.barAt (juce::jmax<int64_t> (0, lastTick - 1)) + 1);
+    if ((int) out.barTsig.size() > out.bars) out.barTsig.resize ((size_t) out.bars);
+    if (out.hasBarTsig()) out.changeTsig (0, 0, out.numOf (0), out.denOf (0));   // all alike again: one signature
+    for (const auto& [tick, bpm] : tempoEvents)
+        out.tempoChanges.push_back ({ tick, juce::jlimit (1, 9999, (int) std::lround (bpm / out.tempo * 1000.0)) });
+    out.sortTempoChanges();
     return true;
 }
 
@@ -750,12 +783,29 @@ bool readAll (const juce::MemoryBlock& data, std::array<Sequence, 99>& out)
             tr.used = (st & 1) != 0;
             tr.on = (st & 2) != 0;
         }
-        // time signature of the first bar
-        r.pos = base + 5379;
-        const int tpb = r.u8();
-        const int barEnd = r.u8() | (r.u8() << 8) | (r.u8() << 16);
-        int num = 4, den = 4;
-        if (tsigFromBar (tpb, barEnd, num, den)) { s.tsigNum = num; s.tsigDen = den; }
+        // time signature of each bar (beat length and where the bar ends)
+        {
+            std::vector<std::pair<int, int>> sigs;
+            int prevEnd = 0;
+            for (int b = 0; b < s.bars && b < 999; ++b)
+            {
+                r.pos = base + 5379 + (size_t) b * 4;
+                if (! r.has (4)) break;
+                const int tpb = r.u8();
+                const int barEnd = r.u8() | (r.u8() << 8) | (r.u8() << 16);
+                int num = 4, den = 4;
+                if (! tsigFromBar (tpb, barEnd - prevEnd, num, den)) break;
+                sigs.push_back ({ num, den });
+                prevEnd = barEnd;
+            }
+            if (! sigs.empty())
+            {
+                s.tsigNum = sigs[0].first; s.tsigDen = sigs[0].second;
+                for (int b = 1; b < (int) sigs.size(); ++b)
+                    if (sigs[(size_t) b] != sigs[0])
+                        s.changeTsig (b, b, sigs[(size_t) b].first, sigs[(size_t) b].second);
+            }
+        }
 
         // events, 8 bytes each (a system exclusive one is longer), up to the end mark
         r.pos = base + eventsOffset;
@@ -798,6 +848,237 @@ bool readAll (const juce::MemoryBlock& data, std::array<Sequence, 99>& out)
             return false;
     }
     return true;
+}
+
+// ---------------------------------------------------------------- ALL writing
+namespace
+{
+struct AllWriter
+{
+    std::vector<uint8_t> b;
+    explicit AllWriter (size_t size, uint8_t fill = 0) : b (size, fill) {}
+    void u8 (size_t at, int v) { b[at] = (uint8_t) v; }
+    void u16 (size_t at, int v) { b[at] = (uint8_t) (v & 0xff); b[at + 1] = (uint8_t) ((v >> 8) & 0xff); }
+    void u24 (size_t at, int v) { u16 (at, v); b[at + 2] = (uint8_t) ((v >> 16) & 0xff); }
+    void u32 (size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) b[at + (size_t) i] = (uint8_t) ((v >> (8 * i)) & 0xff); }
+    void text (size_t at, const juce::String& t, size_t len)
+    {
+        const auto s = t.toStdString();
+        for (size_t i = 0; i < len; ++i)
+            b[at + i] = (uint8_t) (i < s.size() && (unsigned char) s[i] < 128 ? s[i] : ' ');
+    }
+};
+
+// one note as an 8-byte ALL event
+void putNote (std::vector<uint8_t>& out, const NoteEvent& e, int track)
+{
+    const int dur = juce::jlimit (1, 16383, e.duration);
+    const uint32_t word = ((uint32_t) e.tick & 0xfffff) | ((uint32_t) ((dur >> 10) & 0xf) << 20)
+                        | ((uint32_t) (track & 0x3f) << 24) | ((uint32_t) ((dur >> 8) & 3) << 30);
+    for (int i = 0; i < 4; ++i)
+        out.push_back ((uint8_t) ((word >> (8 * i)) & 0xff));
+    out.push_back ((uint8_t) juce::jlimit (0, 127, e.note));
+    out.push_back ((uint8_t) (dur & 0xff));
+    const int type = e.varType & 3;
+    out.push_back ((uint8_t) (juce::jlimit (1, 127, e.velocity) | (((type >> 1) & 1) << 7)));
+    out.push_back ((uint8_t) (variationToFile (type, e.tune) | ((type & 1) << 7)));
+}
+
+constexpr size_t allHeaderSize = 2064;
+constexpr size_t seqHeaderSize = 10240;
+
+std::vector<uint8_t> sequenceChunk (const Sequence& s, int number, const std::array<juce::String, 32>& devices,
+                                    int& noteSegments)
+{
+    // events of all tracks, by time
+    struct Ev { int64_t tick; int track; const NoteEvent* e; };
+    std::vector<Ev> evs;
+    const auto len = s.lengthTicks();
+    for (int t = 0; t < 64; ++t)
+        for (const auto& e : s.tracks[(size_t) t].events)
+            if (e.tick >= 0 && e.tick < len)
+                evs.push_back ({ e.tick, t, &e });
+    std::stable_sort (evs.begin(), evs.end(), [] (const Ev& a, const Ev& b) { return a.tick < b.tick; });
+    noteSegments = (int) evs.size();
+
+    std::vector<uint8_t> events;
+    for (const auto& ev : evs)
+        putNote (events, *ev.e, ev.track);
+    for (int i = 0; i < 8; ++i)
+        events.push_back (0xff);               // end of the events
+    while (events.size() % 16 != 0)
+        events.push_back (0xff);               // the chunk ends on a 16-byte boundary
+
+    AllWriter w (seqHeaderSize);
+    w.text (0, s.name, 16);
+    const int half = (noteSegments & ~1) / 2;
+    w.u16 (16, 1 + half);
+    w.u8 (18, number);
+    w.u8 (19, 1); w.u8 (20, 1);
+    w.u16 (22, juce::roundToInt (s.tempo * 10.0));
+    w.u8 (24, 4); w.u8 (25, 4);
+    w.u16 (26, s.bars);
+    const int last = (int) len;
+    w.u24 (28, last);
+    w.u24 (64, last);
+    const auto big = (uint32_t) ((double) last * 5208.333333333333);
+    w.u32 (32, 10000000); w.u32 (36, 10000000); w.u32 (40, big); w.u32 (44, big);
+    w.u16 (48, 0);                              // loop from the first bar
+    w.u16 (50, 0xffff);                         // to the end
+    w.u8 (52, s.loop ? 1 : 0);
+    w.u8 (59, 40); w.u8 (61, 128);
+    w.text (120, "", 8);
+    for (int i = 0; i < 32; ++i)
+        w.text (128 + (size_t) i * 8, devices[(size_t) i], 8);
+    for (int t = 0; t < 64; ++t)
+    {
+        const auto& tr = s.tracks[(size_t) t];
+        w.text (384 + (size_t) t * 16, tr.name.isNotEmpty() ? tr.name : "Track-" + juce::String (t + 1).paddedLeft ('0', 2), 16);
+        w.u8 (1408 + (size_t) t, tr.midiOut);
+        w.u8 (1472 + (size_t) t, tr.drum + 1);
+        w.u8 (1536 + (size_t) t, tr.programChange);
+        w.u8 (1600 + (size_t) t, tr.veloRatio);
+        w.u8 (1664 + (size_t) t, (tr.used ? 1 : 0) | (tr.on ? 2 : 0) | (tr.programChange > 0 ? 4 : 0));
+    }
+    w.u16 (1792, 1000); w.u16 (1806, 1000);
+    w.u16 (1808, last % 65535); w.u8 (1810, last / 65536);
+    w.u32 (1812, 10000000); w.u32 (1816, big);
+    // bars: beat length and the end of each bar
+    // (each bar its own: Change Tsig)
+    for (int i = 0; i < s.bars && i < 999; ++i)
+    {
+        w.u8 (5379 + (size_t) i * 4, s.beatTicks (i));
+        w.u24 (5380 + (size_t) i * 4, (int) s.barStart (i + 1));
+    }
+    w.u8 (5379 + (size_t) juce::jmin (s.bars, 998) * 4, s.beatTicks (juce::jmax (0, s.bars - 1)));
+
+    auto out = std::move (w.b);
+    out.insert (out.end(), events.begin(), events.end());
+    return out;
+}
+} // namespace
+
+juce::MemoryBlock writeAll (const Sequencer& sq)
+{
+    AllWriter h (allHeaderSize + 99 * 18 + 20 * 528);
+    static const char magic[] = "MPC2KXL ALL 1.00";
+    for (int i = 0; i < 16; ++i)
+        h.u8 ((size_t) i, magic[i]);
+
+    // defaults for new sequences (at 16)
+    const size_t d = 16;
+    h.text (d, "Sequence", 16);
+    h.u8 (d + 16, 1); h.u8 (d + 19, 1); h.u8 (d + 20, 1);
+    h.u16 (d + 22, 1200);
+    h.u8 (d + 24, 4); h.u8 (d + 25, 4);
+    h.u16 (d + 26, 2);
+    for (int i = 0; i < 4; ++i)
+        h.u32 (d + 32 + (size_t) i * 4, 2000000);
+    h.u8 (d + 50, 0xff); h.u8 (d + 51, 0xff); h.u8 (d + 52, 1);
+    h.text (d + 108, "", 8);
+    h.text (d + 120, "", 8);
+    for (int i = 0; i < 32; ++i)
+        h.text (d + 128 + (size_t) i * 8, sq.deviceNames[(size_t) i], 8);
+    for (int t = 0; t < 64; ++t)
+    {
+        h.text (d + 384 + (size_t) t * 16, "Track-" + juce::String (t + 1).paddedLeft ('0', 2), 16);
+        h.u8 (d + 1472 + (size_t) t, 1);
+        h.u8 (d + 1600 + (size_t) t, 100);
+        h.u8 (d + 1664 + (size_t) t, 2);
+    }
+
+    // sequencer (at 1808)
+    h.u8 (1808, sq.currentSeq);
+    h.u8 (1810, sq.currentTrack);
+    h.u16 (1812, juce::roundToInt (sq.masterTempoValue * 10.0));
+    h.u8 (1814, sq.masterTempo ? 0 : 1);
+    h.u8 (1815, sq.timingIndex);
+    h.u8 (1817, sq.secondSeqOn ? 1 : 0);
+    h.u8 (1818, sq.secondSeq);
+    h.u8 (1820, 12);
+    // count / metronome (at 1829)
+    h.u8 (1829, sq.count ? 1 : 0);
+    h.u8 (1830, sq.countInMode);
+    h.u8 (1831, sq.clickVolume.load());
+    h.u8 (1832, sq.clickRate);
+    h.u8 (1833, sq.clickInPlay ? 1 : 0);
+    h.u8 (1834, sq.clickInRec ? 1 : 0);
+    h.u8 (1836, sq.waitForKey ? 1 : 0);
+    h.u8 (1837, sq.clickSource.load());
+    h.u8 (1838, sq.clickAccentPad);
+    h.u8 (1839, sq.clickNormalPad);
+    h.u8 (1840, sq.clickAccentVelo.load()); h.u8 (1841, sq.clickNormalVelo.load());
+    // MIDI output and input (1842, 1843)
+    h.u8 (1842, sq.softThru.load());
+    h.u8 (1843, sq.receiveCh.load() + 1);
+    h.u8 (1844, sq.sustainToDuration.load() ? 1 : 0);
+    h.u8 (1845, sq.midiFilter.load() ? 1 : 0);
+    for (int i = 0; i < 34; ++i)
+        h.u8 (1848 + (size_t) i, i);
+    for (int i = 0; i < 6; ++i)
+        h.u8 (1882 + (size_t) i, sq.filterPass[(size_t) i].load() ? 1 : 0);
+    for (int c = 0; c < 128; ++c)
+        if (sq.filterPass[(size_t) (6 + c)].load())
+            h.b[1888 + (size_t) c / 8] |= (uint8_t) (1u << (c % 8));
+    // MIDI sync (1904)
+    h.u8 (1904, sq.syncInMode.load());
+    h.u8 (1905, sq.syncOutMode.load());
+    h.u8 (1906, sq.shiftEarlyMs.load());
+    h.u8 (1907, sq.sendMmc.load() ? 1 : 0);
+    h.u8 (1908, sq.frameRate.load());
+    h.u8 (1909, sq.syncInPort.load());
+    h.u8 (1910, sq.syncOutPorts.load());
+    h.text (1911, sq.defaultSongName, 16);
+    // misc (1969): tap averaging, MMC in, MIDI switches
+    h.u8 (1969, juce::jlimit (0, 2, sq.tapAveraging - 2));
+    h.u8 (1970, sq.receiveMmc.load() ? 1 : 0);
+    for (int i = 0; i < 4; ++i)
+    {
+        const int c = sq.midiSwCtrl[(size_t) i].load();
+        h.u8 (1971 + (size_t) i * 2, c < 0 ? 0xff : c);
+        h.u8 (1972 + (size_t) i * 2, sq.midiSwFunction[(size_t) i].load());
+    }
+    h.u8 (1982, 1);
+    h.u8 (1984, 100);
+    h.u8 (1985, sq.progChangeToSeq.load() ? 1 : 0);
+
+    // sequence chunks first: their sizes go into the list of names
+    std::vector<uint8_t> body;
+    for (int i = 0; i < 99; ++i)
+    {
+        const auto& s = sq.sequences[(size_t) i];
+        const size_t m = allHeaderSize + (size_t) i * 18;
+        h.text (m, s.used ? s.name : juce::String ("(Unused)"), 16);
+        if (! s.used)
+            continue;
+        int segments = 0;
+        const auto chunk = sequenceChunk (s, i + 1, sq.deviceNames, segments);
+        h.u16 (m + 16, 641 + (segments & ~1) / 2);
+        body.insert (body.end(), chunk.begin(), chunk.end());
+    }
+
+    // songs
+    for (int i = 0; i < 20; ++i)
+    {
+        const auto& sg = sq.songs[(size_t) i];
+        const size_t base = allHeaderSize + 99 * 18 + (size_t) i * 528;
+        h.text (base, sg.name, 16);
+        for (int k = 0; k < Song::maxSteps; ++k)
+        {
+            const bool has = sg.used && k < (int) sg.steps.size();
+            h.u8 (base + 16 + (size_t) k * 2, has ? sg.steps[(size_t) k].seq : 0xff);
+            h.u8 (base + 17 + (size_t) k * 2, has ? sg.steps[(size_t) k].reps : 0xff);
+        }
+        h.u8 (base + 516, 0xff); h.u8 (base + 517, 0xff);
+        h.u8 (base + 518, sg.used ? 1 : 0);
+        h.u8 (base + 519, sg.firstLoopStep);
+        h.u8 (base + 520, sg.lastLoopStep);
+        h.u8 (base + 521, sg.loop ? 1 : 0);
+    }
+
+    juce::MemoryBlock mb (h.b.data(), h.b.size());
+    mb.append (body.data(), body.size());
+    return mb;
 }
 
 } // namespace rks::mpcfile

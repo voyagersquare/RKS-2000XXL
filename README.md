@@ -128,6 +128,23 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
 - **EDIT** (F2): EVENTS (COPY / DURATION / VELOCITY), BARS (umetanje kopije taktova),
   TrMOVE (premještanje tracka), USER (postavke novih sekvenci).
 - **TRACK MUTE**, **SOLO**, **NEXT SEQ** (ulančavanje, SUDDEN, PAD), **Timing Correct** prozor sa swingom.
+- **v1.0 — prozori sekvencera:**
+  - **Count/Metronome** (OPEN WINDOW na Count:): Count in OFF / REC ONLY / REC+PLAY, Rate (1/4 … 1/32(3)),
+    In play / In rec, **Wait for key** (snimanje počinje prvim udarcem pada); F2 SOUND: klik ili padovi
+    DRUM 1–4 (naglašeni i obični udarac, jačina), glasnoća.
+  - **Change Tsig** (OPEN WINDOW na Tsig:): svaki takt može imati svoju mjeru (npr. 3/4, 7/8); kraći takt
+    gubi note iza novog kraja, a sljedeći taktovi se pomiču.
+  - **Tempo Change** (OPEN WINDOW na tempu): uključi/isključi, početni tempo, popis promjena tempa
+    (takt.doba.klok, postotak), F2 ADD, F3 DELETE.
+  - **ERASE** (kad sekvencer stoji): brisanje u rasponu vremena, jedan ili svi trackovi, ALL EVENTS /
+    ALL EXCEPT / ONLY ERASE, određena nota (udarite pad).
+  - **SONG Now:** kotačićem se pomiče po taktovima cijele pjesme.
+  - **MIXER Record mix changes: YES**: pomaci levela i panorame na STEREO MIX stranici tijekom snimanja
+    upisuju se u sekvencu i ponavljaju pri reprodukciji.
+  - **MIDI/SYNC DUMP** (F2): slanje jedne sekvence ili svih sekvenci i pjesama drugom RKS-2000XXL-u
+    preko MIDI SysEx-a (F5 DO IT); primljeni dump se odmah učitava. **Shift early** (MIDI clock ulaz)
+    pomiče reprodukciju za zadane milisekunde unaprijed.
+  - **SAVE .ALL**: sve sekvence, pjesme i postavke sekvencera u jednoj datoteci.
 - **v0.3:** izbornik Datoteka, projekti (.rksp), ASIO, MIDI postavke, SAMPLE ekran (sampling s ulaza
   ili sa zvuka PC-a, KEEP or RETRY), prozor za imena, hrvatski raspored tipkovnice i slova Č Ć Ž Đ Š na LCD-u.
 - **PROGRAM (SHIFT + 6, v0.4):** odabir DRUM 1–4, zatim stranice na F tipkama:

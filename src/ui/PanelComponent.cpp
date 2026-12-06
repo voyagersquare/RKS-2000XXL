@@ -110,6 +110,7 @@ void PanelComponent::timerCallback()
         repaint();
     }
     updatePadLights();
+    machine.pollDumps();
 }
 
 juce::Rectangle<int> PanelComponent::padBounds (int pad) const

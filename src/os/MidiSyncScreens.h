@@ -27,6 +27,20 @@ private:
     int fInExtra = 0, fOutExtra = 0;
 };
 
+// DUMP [F2]: a sequence, or all sequences and songs, to another unit as system exclusive (F5 DO IT);
+// dumps that come in are loaded when "Receive dumps" is ON
+class DumpScreen : public MidiSyncScreenBase
+{
+public:
+    explicit DumpScreen (Machine& m);
+    void draw (LcdScreen& lcd) override;
+    void onFunction (int f) override;
+    bool animates() const override { return true; }   // the sending count goes down
+
+private:
+    int kind = 0, seq = 0, port = 0;
+};
+
 class MidiSwScreen : public MidiSyncScreenBase
 {
 public:

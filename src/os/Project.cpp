@@ -64,7 +64,18 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     set->setAttribute ("masterTempo", sq.masterTempo);
     set->setAttribute ("masterTempoValue", sq.masterTempoValue);
     set->setAttribute ("count", sq.count);
-    set->setAttribute ("countIn", sq.countIn);
+    set->setAttribute ("countInMode", sq.countInMode);
+    set->setAttribute ("clickInPlay", sq.clickInPlay);
+    set->setAttribute ("clickInRec", sq.clickInRec);
+    set->setAttribute ("clickRate", sq.clickRate);
+    set->setAttribute ("waitForKey", sq.waitForKey);
+    set->setAttribute ("clickVolume", sq.clickVolume.load());
+    set->setAttribute ("clickSource", sq.clickSource.load());
+    set->setAttribute ("dumpReceive", sq.dumpReceive.load());
+    set->setAttribute ("clickAccentPad", sq.clickAccentPad);
+    set->setAttribute ("clickNormalPad", sq.clickNormalPad);
+    set->setAttribute ("clickAccentVelo", sq.clickAccentVelo.load());
+    set->setAttribute ("clickNormalVelo", sq.clickNormalVelo.load());
     set->setAttribute ("swing", sq.swing);
     {
         const auto& d = sq.userDefaults;
@@ -231,11 +242,24 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
         se->setAttribute ("loop", s.loop);
         se->setAttribute ("tsigNum", s.tsigNum);
         se->setAttribute ("tsigDen", s.tsigDen);
+        if (! s.barTsig.empty())
+        {
+            juce::StringArray sigs;
+            for (const auto& p : s.barTsig) sigs.add (juce::String (p.first) + "/" + juce::String (p.second));
+            se->setAttribute ("barTsig", sigs.joinIntoString (";"));
+        }
+        se->setAttribute ("tempoChangeOn", s.tempoChangeOn);
+        if (! s.tempoChanges.empty())
+        {
+            juce::StringArray tc;
+            for (const auto& c : s.tempoChanges) tc.add (juce::String (c.tick) + "," + juce::String (c.ratio));
+            se->setAttribute ("tempoChanges", tc.joinIntoString (";"));
+        }
         for (int t = 0; t < (int) s.tracks.size(); ++t)
         {
             const auto& tr = s.tracks[(size_t) t];
             const Track blank;
-            if (! tr.used && tr.events.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
+            if (! tr.used && tr.events.empty() && tr.mixEvents.empty() && tr.on == blank.on && tr.drum == blank.drum && tr.midiOut == blank.midiOut
                 && tr.veloRatio == blank.veloRatio && tr.programChange == blank.programChange
                 && tr.name == "Track-" + juce::String (t + 1).paddedLeft ('0', 2))
                 continue;
@@ -258,6 +282,13 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
                 ev << ';';
             }
             te->addTextElement (ev);
+            if (! tr.mixEvents.empty())
+            {
+                juce::StringArray mx;
+                for (const auto& e : tr.mixEvents)
+                    mx.add (juce::String (e.tick) + "," + juce::String (e.note) + "," + juce::String (e.param) + "," + juce::String (e.value));
+                te->setAttribute ("mix", mx.joinIntoString (";"));
+            }
         }
     }
     return root;
@@ -423,6 +454,18 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
             s.loop = getBool (*se, "loop", true);
             s.tsigNum = juce::jlimit (1, 32, se->getIntAttribute ("tsigNum", 4));
             s.tsigDen = juce::jlimit (1, 32, se->getIntAttribute ("tsigDen", 4));
+            s.barTsig.clear();
+            for (const auto& p : juce::StringArray::fromTokens (se->getStringAttribute ("barTsig"), ";", {}))
+                if (p.containsChar ('/'))
+                    s.barTsig.push_back ({ juce::jlimit (1, 32, p.upToFirstOccurrenceOf ("/", false, false).getIntValue()),
+                                           juce::jlimit (1, 32, p.fromFirstOccurrenceOf ("/", false, false).getIntValue()) });
+            s.tempoChangeOn = getBool (*se, "tempoChangeOn", true);
+            s.tempoChanges.clear();
+            for (const auto& c : juce::StringArray::fromTokens (se->getStringAttribute ("tempoChanges"), ";", {}))
+                if (c.containsChar (','))
+                    s.tempoChanges.push_back ({ juce::jmax<juce::int64> (0, c.upToFirstOccurrenceOf (",", false, false).getLargeIntValue()),
+                                                juce::jlimit (1, 9999, c.fromFirstOccurrenceOf (",", false, false).getIntValue()) });
+            s.sortTempoChanges();
             for (auto* te : se->getChildWithTagNameIterator ("TRACK"))
             {
                 const int t = te->getIntAttribute ("index", -1);
@@ -436,6 +479,19 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
                 tr.midiOut = juce::jlimit (0, 32, te->getIntAttribute ("midiOut", 0));
                 tr.veloRatio = juce::jlimit (1, 200, te->getIntAttribute ("velo", 100));
                 tr.programChange = juce::jlimit (0, 128, te->getIntAttribute ("pgmChange", 0));
+                tr.mixEvents.clear();
+                for (const auto& mxs : juce::StringArray::fromTokens (te->getStringAttribute ("mix"), ";", {}))
+                {
+                    auto f = juce::StringArray::fromTokens (mxs, ",", {});
+                    if (f.size() < 4)
+                        continue;
+                    MixEvent e;
+                    e.tick = juce::jmax<juce::int64> (0, f[0].getLargeIntValue());
+                    e.note = juce::jlimit (0, 127, f[1].getIntValue());
+                    e.param = juce::jlimit (0, 1, f[2].getIntValue());
+                    e.value = e.param == 0 ? juce::jlimit (0, 100, f[3].getIntValue()) : juce::jlimit (-50, 50, f[3].getIntValue());
+                    tr.insertMix (e);
+                }
                 for (const auto& ev : juce::StringArray::fromTokens (te->getAllSubText(), ";", {}))
                 {
                     auto f = juce::StringArray::fromTokens (ev, ",", {});
@@ -604,7 +660,18 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         }
         sequencer.masterTempoValue = juce::jlimit (30.0, 300.0, set->getDoubleAttribute ("masterTempoValue", 120.0));
         sequencer.count = getBool (*set, "count", false);
-        sequencer.countIn = getBool (*set, "countIn", true);
+        sequencer.countInMode = juce::jlimit (0, 2, set->getIntAttribute ("countInMode", getBool (*set, "countIn", true) ? 1 : 0));
+        sequencer.clickInPlay = getBool (*set, "clickInPlay", true);
+        sequencer.clickInRec = getBool (*set, "clickInRec", true);
+        sequencer.clickRate = juce::jlimit (0, 7, set->getIntAttribute ("clickRate", 0));
+        sequencer.waitForKey = getBool (*set, "waitForKey", false);
+        sequencer.clickVolume = juce::jlimit (0, 100, set->getIntAttribute ("clickVolume", 100));
+        sequencer.clickSource = juce::jlimit (0, 4, set->getIntAttribute ("clickSource", 0));
+        sequencer.dumpReceive = getBool (*set, "dumpReceive", true);
+        sequencer.clickAccentPad = juce::jlimit (0, 63, set->getIntAttribute ("clickAccentPad", 0));
+        sequencer.clickNormalPad = juce::jlimit (0, 63, set->getIntAttribute ("clickNormalPad", 0));
+        sequencer.clickAccentVelo = juce::jlimit (1, 127, set->getIntAttribute ("clickAccentVelo", 127));
+        sequencer.clickNormalVelo = juce::jlimit (1, 127, set->getIntAttribute ("clickNormalVelo", 64));
         sequencer.swing = juce::jlimit (50, 75, set->getIntAttribute ("swing", 50));
         if (auto* u = set->getChildByName ("USERDEFAULTS"))
         {

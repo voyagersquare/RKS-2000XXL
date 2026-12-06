@@ -2,9 +2,11 @@
 
 #include "SequenceData.h"
 #include "Program.h"
+#include "SysexDump.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
+#include <functional>
 
 namespace rks
 {
@@ -43,7 +45,19 @@ public:
     bool masterTempo = false;
     double masterTempoValue = 120.0;
     bool count = false;      // metronome (Count: ON/OFF)
-    bool countIn = true;     // one bar count-in before recording from stop
+    // Count / Metronome window
+    int countInMode = 1;     // Count in: 0 OFF, 1 REC ONLY, 2 REC+PLAY (one bar before starting from stop)
+    bool clickInPlay = true, clickInRec = true;
+    int clickRate = 0;       // index into clickRateNames
+    bool waitForKey = false; // REC / OVERDUB + PLAY waits for the first pad
+    static const juce::StringArray clickRateNames;
+    static int clickRateTicks (int index);
+    // Click sound window
+    std::atomic<int> clickVolume { 100 };     // 0..100
+    std::atomic<int> clickSource { 0 };       // 0 CLICK, 1..4 DRUM1..4
+    std::atomic<int> clickAccentNote { 37 }, clickNormalNote { 37 };  // resolved from the pads by the panel
+    std::atomic<int> clickAccentVelo { 127 }, clickNormalVelo { 64 };
+    int clickAccentPad = 0, clickNormalPad = 0;   // 0..63 (A01..D16)
     int swing = 50;          // Swing%: 50 (straight) .. 75, for 1/8 and 1/16
     bool shiftEarlier = true;// Shift timing: EARLIER / LATER
     int shiftAmount = 0;     // ticks, up to half the Timing grid
@@ -128,6 +142,23 @@ public:
     void selectSongStep (int step);
     // bars played before the current pass of the current step (for the Now: field)
     int songBarsBefore() const;
+    // MIXER "Record mix changes": while recording, a level / pan change goes onto the current track
+    // (caller holds `lock`); in playback the events call onMixEvent (audio thread)
+    void recordMixChange (int note, int param, int value);
+
+    // MIDI/SYNC DUMP (caller holds `lock`): messages to send on MIDI OUT A / B (ports: bit 0 = A, bit 1 = B),
+    // a few per audio block; with Receive on, dumps from MIDI IN are collected for the machine to load
+    void queueSysex (int ports, std::vector<juce::MidiMessage> msgs)
+    {
+        for (auto& m : msgs) sysexOut.push_back ({ ports, std::move (m) });
+    }
+    int sysexPending() const { return (int) (sysexOut.size() - sysexSent); }
+    std::atomic<bool> dumpReceive { true };
+    std::vector<std::pair<int, std::pair<int, juce::MemoryBlock>>> receivedDumps;   // kind, index, data
+    std::function<void (int drum, int note, int param, int value)> onMixEvent;
+    // SONG screen Now: go to a bar of the whole song (from 0; caller holds `lock`, transport stopped)
+    void locateSongBar (int bar);
+    int songBar() const { return songBarsBefore() + sequences[(size_t) currentSeq].barAt (tick.load()); }
 
     // a blank sequence with the default names (Sequence01, Track-01 ...)
     static Sequence blankSequence (int index);
@@ -139,7 +170,8 @@ public:
 
     Sequence& seq() { return sequences[(size_t) currentSeq]; }
     Track& track() { return seq().tracks[(size_t) currentTrack]; }
-    double tempo() const { return masterTempo ? masterTempoValue : sequences[(size_t) currentSeq].tempo; }
+    // the tempo now: master tempo, or the sequence's tempo with its TEMPO CHANGE events
+    double tempo() const { return masterTempo ? masterTempoValue : sequences[(size_t) currentSeq].tempoAt (tick.load()); }
 
     // EDIT > USER: settings a sequence gets when it is first recorded into
     // (tempo, Tsig, Loop, Bars; track 1's S:, MIDI channel, Velo%, Pgm for every track)
@@ -226,6 +258,9 @@ private:
     bool liveVarSet = false;
 
     juce::MidiBuffer outBuf;
+    std::vector<std::pair<int, juce::MidiMessage>> sysexOut;
+    size_t sysexSent = 0;
+    sysexdump::Receiver dumpReceiver;
     juce::MidiBuffer portBuf[2];        // MIDI OUT A / B
     std::vector<PendingOff> offs;       // preallocated, never grows past its capacity
     std::array<int64_t, 128> recStart;  // raw tick of each held, recording note (-1 = none)
@@ -248,6 +283,9 @@ private:
     int clickBufLen = 0;
     int clickPos = -1;
     float clickFreq = 1000.0f;
+    float clickGain = 1.0f;
+    void triggerClick (bool accent, int64_t t, int samplePos);
+    int countInLength() const;
 };
 
 } // namespace rks

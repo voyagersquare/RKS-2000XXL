@@ -1,6 +1,7 @@
 #include "MidiSyncScreens.h"
 #include "Machine.h"
 #include "NameScreen.h"
+#include "engine/MpcFiles.h"
 
 namespace rks
 {
@@ -46,10 +47,10 @@ static FieldScreen::Field staticText (const juce::String& text, int x, int y)
 void MidiSyncScreenBase::drawTabs (LcdScreen& lcd, int page)
 {
     lcd.fillRect (0, 50, 248, 10, false);
-    drawSoftKeys (lcd, { "SYNC", "", "MIDIsw", "", "", "" });
+    drawSoftKeys (lcd, { "SYNC", "DUMP", "MIDIsw", "", page == 1 ? "DO IT" : "", "" });
     // the page shown: its key framed
     const int x0 = page * 41 + 1;
-    const juce::String t = page == 0 ? "SYNC" : "MIDIsw";
+    const juce::String t = page == 0 ? "SYNC" : (page == 1 ? "DUMP" : "MIDIsw");
     lcd.fillRect (x0, 50, 40, 10, false);
     lcd.rect (x0, 50, 40, 10);
     lcd.text (x0 + (40 - t.length() * LcdScreen::charW) / 2, 50, t);
@@ -59,6 +60,8 @@ void MidiSyncScreenBase::onFunction (int f)
 {
     if (f == 1)
         machine.showScreen (std::make_unique<SyncScreen> (machine));
+    else if (f == 2)
+        machine.showScreen (std::make_unique<DumpScreen> (machine));
     else if (f == 3)
         machine.showScreen (std::make_unique<MidiSwScreen> (machine));
 }
@@ -151,6 +154,74 @@ void MidiSwScreen::draw (LcdScreen& lcd)
         lcd.vline (i * 62, 0, 48);
     dottedH (lcd, 1, 246, 11);
     drawTabs (lcd, 2);
+}
+
+// ------------------------------------------------------------------ DUMP
+DumpScreen::DumpScreen (Machine& m) : MidiSyncScreenBase (m)
+{
+    auto& q = machine.sequencer;
+    static const juce::StringArray what { "SEQUENCE", "ALL SEQS & SONGS" }, ports { " A", " B", "A/B" };
+    seq = q.currentSeq;
+    Field w;
+    w.label = "Dump:"; w.x = 4; w.y = 2; w.width = 16;
+    w.text = [this] { return what[kind]; };
+    w.wheel = [this] (int d) { kind = juce::jlimit (0, 1, kind + d); };
+    fields.push_back (w);
+    Field sq;
+    sq.label = "Seq:"; sq.x = 4; sq.y = 13; sq.width = 19;
+    sq.text = [this, &q]
+    {
+        if (kind != 0) return juce::String ("--");
+        const auto& s = q.sequences[(size_t) seq];
+        return juce::String (seq + 1).paddedLeft ('0', 2) + "-" + (s.used ? s.name : juce::String ("(Unused)"));
+    };
+    sq.wheel = [this] (int d) { seq = juce::jlimit (0, 98, seq + d); };
+    sq.numeric = [this] (int v) { seq = juce::jlimit (1, 99, v) - 1; };
+    fields.push_back (sq);
+    Field out;
+    out.label = "Send to MIDI out:"; out.x = 4; out.y = 24; out.width = 3;
+    out.text = [this] { return ports[port]; };
+    out.wheel = [this] (int d) { port = juce::jlimit (0, 2, port + d); };
+    fields.push_back (out);
+    fields.push_back (toggle ("Receive dumps:", 4, 35, q.dumpReceive));
+}
+
+void DumpScreen::onFunction (int f)
+{
+    if (f != 5)
+    {
+        MidiSyncScreenBase::onFunction (f);
+        return;
+    }
+    // DO IT: send the dump as system exclusive messages
+    auto& q = machine.sequencer;
+    if (q.sysexPending() > 0)
+        return;
+    std::vector<juce::MidiMessage> msgs;
+    if (kind == 0)
+    {
+        if (! q.sequences[(size_t) seq].used)
+        {
+            machine.dumpStatus = "The sequence is empty";
+            machine.requestRedraw();
+            return;
+        }
+        msgs = sysexdump::encode (sysexdump::sequence, seq, mpcfile::writeMid (q.sequences[(size_t) seq]));
+    }
+    else
+        msgs = sysexdump::encode (sysexdump::allSeqs, 0, mpcfile::writeAll (q));
+    machine.dumpStatus = "Sent: " + juce::String ((int) msgs.size()) + " messages";
+    q.queueSysex (port + 1, std::move (msgs));
+    machine.requestRedraw();
+}
+
+void DumpScreen::draw (LcdScreen& lcd)
+{
+    FieldScreen::draw (lcd);
+    const int pending = machine.sequencer.sysexPending();
+    const auto status = pending > 0 ? "Sending... " + juce::String (pending) : machine.dumpStatus;
+    lcd.text (248 - status.length() * LcdScreen::charW - 4, 35, status);
+    drawTabs (lcd, 1);
 }
 
 // ------------------------------------------------------------------ MIDI monitor

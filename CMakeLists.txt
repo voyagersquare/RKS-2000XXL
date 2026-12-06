@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(RKS2000XXL VERSION 0.9.4 LANGUAGES C CXX)
+project(RKS2000XXL VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +61,8 @@ target_sources(RKS2000XXL PRIVATE
     src/os/DiskScreens.cpp
     src/os/SongScreens.cpp
     src/os/MidiSyncScreens.cpp
-    src/os/MiscScreens.cpp)
+    src/os/MiscScreens.cpp
+    src/os/SeqWindows.cpp)
 
 target_include_directories(RKS2000XXL PRIVATE src)
 

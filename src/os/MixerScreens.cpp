@@ -150,7 +150,11 @@ void MixerStripScreen::change (int ch, int row, int steps)
     auto add = [steps] (std::atomic<int>& a, int lo, int hi) { a = juce::jlimit (lo, hi, a.load() + steps); };
     switch (page)
     {
-        case 0: if (row == 0) add (sp.level, 0, 100); else add (sp.pan, -50, 50); break;
+        case 0:
+            if (row == 0) add (sp.level, 0, 100); else add (sp.pan, -50, 50);
+            if (machine.sampler.recordMixChanges.load())
+                machine.sequencer.recordMixChange (noteForChannel (ch), row, row == 0 ? sp.level.load() : sp.pan.load());
+            break;
         case 1:
             if (row == 0)
             {

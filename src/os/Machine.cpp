@@ -1,4 +1,6 @@
 #include "Machine.h"
+#include "SeqWindows.h"
+#include "engine/MpcFiles.h"
 #include "MixerScreens.h"
 #include "DiskScreens.h"
 #include "SongScreens.h"
@@ -19,10 +21,55 @@ using RecMode = Sequencer::RecMode;
 Machine::Machine (Sampler& s, Sequencer& q, Recorder& r, juce::MidiMessageCollector& out)
     : sampler (s), sequencer (q), recorder (r), midiOut (out)
 {
+    // recorded mixer changes play back into the drum's STEREO MIX (atomics: safe from the audio thread)
+    sequencer.onMixEvent = [this] (int drum, int note, int param, int value)
+    {
+        auto& p = sampler.stereoMix (juce::jlimit (0, 3, drum), juce::jlimit (0, 127, note));
+        if (param == 0) p.level = juce::jlimit (0, 100, value);
+        else            p.pan = juce::jlimit (-50, 50, value);
+    };
     showMainScreen();
 }
 
 Machine::~Machine() = default;
+
+void Machine::pollDumps()
+{
+    const juce::SpinLock::ScopedTryLockType tl (sequencer.lock);
+    if (! tl.isLocked() || sequencer.receivedDumps.empty())
+        return;
+    auto dumps = std::move (sequencer.receivedDumps);
+    sequencer.receivedDumps.clear();
+    for (auto& [kind, rest] : dumps)
+    {
+        auto& [index, data] = rest;
+        if (kind == sysexdump::sequence && juce::isPositiveAndBelow (index, 99))
+        {
+            Sequence s;
+            if (mpcfile::readMid (data, s))
+            {
+                s.used = true;
+                sequencer.sequences[(size_t) index] = std::move (s);
+                dumpStatus = "Received: Sq" + juce::String (index + 1).paddedLeft ('0', 2);
+            }
+            else
+                dumpStatus = "Received a damaged dump";
+        }
+        else if (kind == sysexdump::allSeqs)
+        {
+            std::array<Sequence, 99> seqs;
+            if (mpcfile::readAll (data, seqs))
+            {
+                sequencer.sequences = std::move (seqs);
+                mpcfile::readAllSongs (data, sequencer.songs, sequencer.defaultSongName);
+                dumpStatus = "Received: all sequences & songs";
+            }
+            else
+                dumpStatus = "Received a damaged dump";
+        }
+    }
+    requestRedraw();
+}
 
 void Machine::setTempo (double bpm)
 {
@@ -185,7 +232,9 @@ void Machine::initAllParameters()
     Sequencer fresh;   // its constructor holds the defaults
     q.timingIndex = fresh.timingIndex; q.swing = fresh.swing; q.shiftEarlier = fresh.shiftEarlier; q.shiftAmount = fresh.shiftAmount;
     q.masterTempo = fresh.masterTempo; q.masterTempoValue = fresh.masterTempoValue;
-    q.count = fresh.count; q.countIn = fresh.countIn;
+    q.count = fresh.count; q.countInMode = fresh.countInMode; q.clickInPlay = fresh.clickInPlay; q.clickInRec = fresh.clickInRec;
+    q.clickRate = fresh.clickRate; q.waitForKey = fresh.waitForKey; q.clickVolume = 100; q.clickSource = 0;
+    q.clickAccentPad = 0; q.clickNormalPad = 0; q.clickAccentVelo = 127; q.clickNormalVelo = 64;
     q.autoStepIncrement = fresh.autoStepIncrement; q.durationAsPlayed = fresh.durationAsPlayed; q.durationTcPercent = fresh.durationTcPercent;
     q.userDefaults = fresh.userDefaults;
     q.nvNote = 37; q.nvParam = 0; q.nvLow = -120; q.nvHigh = 120; q.nvCtrl = -1; q.nvAfter = false;
@@ -283,6 +332,15 @@ void Machine::startTransport (bool fromStart)
         return;
     }
     const auto mode = recArmed ? RecMode::rec : (overdubArmed ? RecMode::overdub : RecMode::none);
+    updateClickNotes();
+    if (mode != RecMode::none && ! sequencer.isPlaying() && sequencer.waitForKey && ! waitingForKey)
+    {
+        // Wait for key: stay armed until a pad is hit
+        waitingForKey = true;
+        waitingFromStart = fromStart;
+        return;
+    }
+    waitingForKey = false;
     if (mode != RecMode::none && ! sequencer.isPlaying())
         takeUndoSnapshot();
     if (sequencer.isPlaying() && fromStart)
@@ -396,6 +454,7 @@ void Machine::handleButtonDown (const juce::String& id)
     {
         sequencer.stop();
         recArmed = overdubArmed = false;
+        waitingForKey = false;
         eraseLatched = false;
         sequencer.eraseHeld = false;
         midiOut.addMessageToQueue (juce::MidiMessage::allNotesOff (1).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001));
@@ -445,7 +504,7 @@ void Machine::handleButtonDown (const juce::String& id)
                 sequencer.setRecMode (RecMode::overdub); // erasing works in overdub
         }
         else
-            showScreen (std::make_unique<PlaceholderScreen> (*this, "ERASE"));
+            openWindow (makeEraseWindow (*this));
     }
     else if (id == "ERASE_KEY")  // computer keyboard: hold to erase
     {
@@ -457,14 +516,15 @@ void Machine::handleButtonDown (const juce::String& id)
     // ---- locate
     else if (id == "BAR_LEFT" || id == "BAR_RIGHT")
     {
-        const auto bar = seq().ticksPerBar();
-        const auto len = seq().lengthTicks();
+        const auto& sq = seq();
+        const auto len = sq.lengthTicks();
         const auto now = sequencer.getTick();
+        const int bar = sq.barAt (now);
         int64_t t;
         if (id == "BAR_LEFT")
-            t = (shiftHeld || goToHeld) ? 0 : ((now % bar) != 0 ? now / bar * bar : now - bar);
+            t = (shiftHeld || goToHeld) ? 0 : (sq.barStart (bar) != now ? sq.barStart (bar) : sq.barStart (juce::jmax (0, bar - 1)));
         else
-            t = (shiftHeld || goToHeld) ? len : (now / bar + 1) * bar;
+            t = (shiftHeld || goToHeld) ? len : sq.barStart (bar + 1);
         sequencer.locate (juce::jlimit<int64_t> (0, len, t));
     }
     else if (id == "STEP_LEFT" || id == "STEP_RIGHT")
@@ -539,8 +599,25 @@ void Machine::sendNote (int note, int velocity, bool on, Variation v)
     midiOut.addMessageToQueue (m);
 }
 
+void Machine::updateClickNotes()
+{
+    auto& q = sequencer;
+    const int src = q.clickSource.load();
+    if (src < 1 || src > 4)
+        return;
+    auto& pgm = sampler.getProgram (sampler.drumProgram (src - 1));
+    q.clickAccentNote = pgm.padNote[(size_t) juce::jlimit (0, 63, q.clickAccentPad)].load();
+    q.clickNormalNote = pgm.padNote[(size_t) juce::jlimit (0, 63, q.clickNormalPad)].load();
+}
+
 void Machine::padDown (int pad, int velocity)
 {
+    if (waitingForKey && (screen == nullptr || ! screen->capturesPads()))
+    {
+        // Wait for key: the first pad starts the recording (and is recorded)
+        const Lock sl (sequencer.lock);
+        startTransport (waitingFromStart);
+    }
     int note = 0;
     Variation var;
     {

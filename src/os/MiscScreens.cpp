@@ -124,19 +124,20 @@ void MiscScreen::addTimeFields (int64_t& target, int x, int y, bool isIn)
         f.text = [&q, &target, k, visible]
         {
             if (! visible()) return juce::String();
-            const auto& s = q.seq();
-            const int beat = Sequencer::ppq * 4 / juce::jmax (1, s.tsigDen);
-            const int64_t bar = target / s.ticksPerBar(), in = target % s.ticksPerBar();
+            int bar, beat, clock;
+            q.seq().split (target, bar, beat, clock);
             if (k == 0) return juce::String (bar + 1).paddedLeft ('0', 3);
-            if (k == 1) return juce::String (in / beat + 1).paddedLeft ('0', 2);
-            return juce::String (in % beat).paddedLeft ('0', 2);
+            if (k == 1) return juce::String (beat + 1).paddedLeft ('0', 2);
+            return juce::String (clock).paddedLeft ('0', 2);
         };
         f.wheel = [&q, &target, k, clampTime, visible] (int d)
         {
             if (! visible()) return;
             const auto& s = q.seq();
-            const int beat = Sequencer::ppq * 4 / juce::jmax (1, s.tsigDen);
-            target += (int64_t) d * (k == 0 ? s.ticksPerBar() : (k == 1 ? beat : 1));
+            int bar, beat, clock;
+            s.split (target, bar, beat, clock);
+            if (k == 0) target = s.join (juce::jmax (0, bar + d), beat, clock);
+            else target += (int64_t) d * (k == 1 ? s.beatTicks (bar) : 1);
             clampTime();
         };
         fields.push_back (f);

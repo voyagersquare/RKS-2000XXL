@@ -447,10 +447,11 @@ void LoadScreen::onFunction (int f)
 // ================================================================ SAVE
 namespace
 {
-const juce::StringArray saveTypes { "SAVE A SEQUENCE (.MID)", "SAVE ALL PROGRAMS (.APS)", "SAVE A PROGRAM (.PGM)",
-                                    "SAVE A SOUND (.SND)", "SAVE A SOUND (.WAV)" };
-const juce::StringArray saveExt { ".MID", ".APS", ".PGM", ".SND", ".WAV" };
-int saveType = 1, saveSeq = 0, savePgm = 0, saveSnd = 0;
+// like the MPC: A SEQUENCE, ALL SEQUENCES & SONGS, ALL PROGRAMS, A PROGRAM, A SOUND
+const juce::StringArray saveTypes { "SAVE A SEQUENCE (.MID)", "SAVE ALL SEQ & SONG (.ALL)", "SAVE ALL PROGRAMS (.APS)",
+                                    "SAVE A PROGRAM (.PGM)", "SAVE A SOUND (.SND)", "SAVE A SOUND (.WAV)" };
+const juce::StringArray saveExt { ".MID", ".ALL", ".APS", ".PGM", ".SND", ".WAV" };
+int saveType = 2, saveSeq = 0, savePgm = 0, saveSnd = 0;
 }
 
 SaveScreen::SaveScreen (Machine& m) : FieldScreen (m)
@@ -471,8 +472,15 @@ SaveScreen::SaveScreen (Machine& m) : FieldScreen (m)
         switch (saveType)
         {
             case 0: return "Sq:" + seqText (machine.sequencer, saveSeq);
-            case 1: return "Programs:" + juce::String (smp.getNumPrograms()) + " Sounds:" + juce::String (smp.getNumSounds());
-            case 2: return "Pgm:" + juce::String (savePgm + 1).paddedLeft (' ', 2) + "-" + smp.getProgram (savePgm).name;
+            case 1:
+            {
+                int seqs = 0, songs = 0;
+                for (const auto& sqn : machine.sequencer.sequences) seqs += sqn.used ? 1 : 0;
+                for (const auto& sg : machine.sequencer.songs) songs += sg.used ? 1 : 0;
+                return "Sequences:" + juce::String (seqs) + " Songs:" + juce::String (songs);
+            }
+            case 2: return "Programs:" + juce::String (smp.getNumPrograms()) + " Sounds:" + juce::String (smp.getNumSounds());
+            case 3: return "Pgm:" + juce::String (savePgm + 1).paddedLeft (' ', 2) + "-" + smp.getProgram (savePgm).name;
             default:
             {
                 auto s = smp.getSound (saveSnd);
@@ -485,8 +493,8 @@ SaveScreen::SaveScreen (Machine& m) : FieldScreen (m)
         switch (saveType)
         {
             case 0: saveSeq = juce::jlimit (0, 98, saveSeq + st); break;
-            case 2: savePgm = juce::jlimit (0, smp.getNumPrograms() - 1, savePgm + st); break;
-            case 3: case 4: saveSnd = juce::jlimit (0, juce::jmax (0, smp.getNumSounds() - 1), saveSnd + st); break;
+            case 3: savePgm = juce::jlimit (0, smp.getNumPrograms() - 1, savePgm + st); break;
+            case 4: case 5: saveSnd = juce::jlimit (0, juce::jmax (0, smp.getNumSounds() - 1), saveSnd + st); break;
             default: break;
         }
     };
@@ -506,8 +514,9 @@ juce::String SaveScreen::defaultName() const
     switch (saveType)
     {
         case 0: return machine.sequencer.sequences[(size_t) saveSeq].name;
-        case 1: return "ALL_PGMS";
-        case 2: return smp.getProgram (savePgm).name;
+        case 1: return "ALL_SEQS";
+        case 2: return "ALL_PGMS";
+        case 3: return smp.getProgram (savePgm).name;
         default: { auto s = smp.getSound (saveSnd); return s != nullptr ? s->name : juce::String ("SOUND"); }
     }
 }
@@ -522,7 +531,7 @@ void SaveScreen::onPad (int, int, int)
 void SaveScreen::draw (LcdScreen& lcd)
 {
     // a new choice gets its own name
-    const int item = saveType == 0 ? saveSeq : saveType == 2 ? savePgm : saveSnd;
+    const int item = saveType == 0 ? saveSeq : saveType == 3 ? savePgm : saveSnd;
     if (saveType != lastType || item != lastItem)
     {
         name = defaultName();
@@ -593,6 +602,12 @@ void SaveScreen::save (bool overwrite)
         }
         case 1:
         {
+            ok = writeFile (target, mpcfile::writeAll (sq));
+            what = "sve sekvence i pjesme";
+            break;
+        }
+        case 2:
+        {
             ok = true;
             for (int i = 0; i < smp.getNumSounds(); ++i)
                 ok = saveSound (i, ".SND", dir.getChildFile (mpcfile::fileName (soundName (i), ".SND"))) && ok;
@@ -602,7 +617,7 @@ void SaveScreen::save (bool overwrite)
             what = "programi i " + juce::String (smp.getNumSounds()) + " zvukova";
             break;
         }
-        case 2:
+        case 3:
         {
             const auto& pg = smp.getProgram (savePgm);
             std::vector<int> used;

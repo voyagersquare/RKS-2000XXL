@@ -24,8 +24,8 @@ void Sequencer::fixTranspose()
 {
     // (caller holds `lock`) MIDI tracks only: drum tracks keep their notes
     auto& sq = seq();
-    const int64_t a = (int64_t) transposeBarFrom * sq.ticksPerBar();
-    const int64_t b = (int64_t) (transposeBarTo + 1) * sq.ticksPerBar();
+    const int64_t a = sq.barStart (transposeBarFrom);
+    const int64_t b = sq.barStart (transposeBarTo + 1);
     for (int ti = 0; ti < 64; ++ti)
     {
         auto& tr = sq.tracks[(size_t) ti];
@@ -128,6 +128,7 @@ Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 9
     std::array<bool, 64> settingsTaken {};
     std::vector<std::pair<int, int>> mergeKeys;   // (midiOut, drum) of each merged track
     int64_t offset = 0;
+    std::vector<std::pair<int, int>> barSigs;
 
     for (const auto& st : sg.steps)
     {
@@ -144,6 +145,11 @@ Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 9
         const auto len = sq.lengthTicks();
         for (int r = 0; r < juce::jmax (1, st.reps); ++r)
         {
+            for (int b = 0; b < sq.bars; ++b)
+                barSigs.push_back ({ sq.numOf (b), sq.denOf (b) });
+            for (const auto& c : sq.tempoChanges)
+                if (c.tick < len)
+                    out.tempoChanges.push_back ({ c.tick + offset, (int) std::lround (c.ratio * sq.tempo / juce::jmax (1.0, out.tempo)) });
             for (int t = 0; t < 64; ++t)
             {
                 const auto& src = sq.tracks[(size_t) t];
@@ -189,8 +195,9 @@ Sequence Sequencer::songToSequence (const Song& sg, const std::array<Sequence, 9
     }
     for (auto& t : out.tracks)
         std::stable_sort (t.events.begin(), t.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.tick < b.tick; });
-    const int tpb = out.ticksPerBar();
-    out.bars = juce::jlimit (1, 999, (int) ((offset + tpb - 1) / tpb));
+    out.bars = juce::jlimit (1, 999, (int) barSigs.size());
+    for (int b = 0; b < out.bars; ++b)
+        out.changeTsig (b, b, barSigs[(size_t) b].first, barSigs[(size_t) b].second);
     out.used = first != nullptr;
     return out;
 }
@@ -218,6 +225,46 @@ int Sequencer::songBarsBefore() const
             bars += sq.bars * st.reps;
     }
     return bars + songRep * sequences[(size_t) currentSeq].bars;
+}
+
+void Sequencer::recordMixChange (int note, int param, int value)
+{
+    if (! playing.load() || getRecMode() == RecMode::none || countInLeft.load() > 0)
+        return;
+    const int64_t t = tick.load();
+    if (! punchAllows (t))
+        return;
+    auto& sq = sequences[(size_t) currentSeq];
+    auto& tr = sq.tracks[(size_t) currentTrack];
+    // one value per note and parameter at a tick
+    tr.mixEvents.erase (std::remove_if (tr.mixEvents.begin(), tr.mixEvents.end(),
+                                        [&] (const MixEvent& e) { return e.tick == t && e.note == note && e.param == param; }),
+                        tr.mixEvents.end());
+    tr.insertMix ({ t, note, param, value, pass });
+    tr.used = sq.used = true;
+}
+
+void Sequencer::locateSongBar (int bar)
+{
+    const auto& sg = song();
+    bar = juce::jmax (0, bar);
+    for (int i = 0; i < (int) sg.steps.size(); ++i)
+    {
+        const auto& st = sg.steps[(size_t) i];
+        const auto& sq = sequences[(size_t) juce::jlimit (0, 98, st.seq)];
+        if (! sq.used)
+            continue;
+        const int stepBars = sq.bars * st.reps;
+        if (bar < stepBars || i == (int) sg.steps.size() - 1)
+        {
+            selectSongStep (i);
+            const int in = juce::jmin (bar, stepBars - 1);
+            songRep = juce::jlimit (0, st.reps - 1, in / juce::jmax (1, sq.bars));
+            locate (sq.barStart (in - songRep * sq.bars));
+            return;
+        }
+        bar -= stepBars;
+    }
 }
 
 bool Sequencer::advanceSong()
@@ -283,8 +330,8 @@ void Sequencer::play (bool fromStart, RecMode mode)
         pendingLocate.store (0);
     recMode.store ((int) mode);
     // (caller holds `lock`)
-    const bool counting = mode != RecMode::none && count && countIn;
-    countInLeft.store (counting ? seq().ticksPerBar() : 0);
+    const bool counting = count && (mode != RecMode::none ? countInMode >= 1 : (countInMode == 2 && fromStart));
+    countInLeft.store (counting ? countInLength() : 0);
     if (mode != RecMode::none)
     {
         seq().used = true;
@@ -305,10 +352,11 @@ void Sequencer::stop()
 juce::String Sequencer::positionString()
 {
     // (caller holds `lock`)
-    const int tpb = seq().ticksPerBar();
-    const int beatTicks = ppq * 4 / juce::jmax (1, seq().tsigDen);
+    const auto& sq = seq();
     const int64_t t = tick.load();
-    const int64_t bar = t / tpb, inBar = t % tpb;
+    const int bar = sq.barAt (t);
+    const int beatTicks = sq.beatTicks (bar);
+    const int64_t inBar = t - sq.barStart (bar);
     return juce::String (bar + 1).paddedLeft ('0', 3) + "." + juce::String (inBar / beatTicks + 1).paddedLeft ('0', 2)
          + "." + juce::String (inBar % beatTicks).paddedLeft ('0', 2);
 }
@@ -454,6 +502,15 @@ void Sequencer::playTracks (Sequence& sq, int64_t t, int samplePos, bool second)
     for (int ti = 0; ti < (int) sq.tracks.size(); ++ti)
     {
         auto& tr = sq.tracks[(size_t) ti];
+        // recorded mixer changes (level / pan) are applied as the sequence passes them
+        if (! tr.mixEvents.empty() && tr.used && onMixEvent)
+        {
+            auto mi = std::lower_bound (tr.mixEvents.begin(), tr.mixEvents.end(), t,
+                                        [] (const MixEvent& e, int64_t v) { return e.tick < v; });
+            for (; mi != tr.mixEvents.end() && mi->tick == t; ++mi)
+                if (second || mi->pass < pass || ti != currentTrack || mode == RecMode::none)
+                    onMixEvent (tr.drum, mi->note, mi->param, mi->value);
+        }
         if (! tr.used || ! tr.on || tr.events.empty() || (! second && soloTrack >= 0 && ti != soloTrack))
             continue;
         auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
@@ -508,14 +565,14 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
             ++i;
     }
 
-    const int beatTicks = ppq * 4 / juce::jmax (1, sq.tsigDen);
-    if (count && t % beatTicks == 0)
+    const auto mode = getRecMode();
+    if (count && (mode != RecMode::none ? clickInRec : clickInPlay))
     {
-        clickPos = 0;
-        clickFreq = (t % sq.ticksPerBar() == 0) ? 1500.0f : 1000.0f;
+        const int64_t barStart = sq.barStart (sq.barAt (t));
+        if ((t - barStart) % clickRateTicks (clickRate) == 0)
+            triggerClick (t == barStart, t, samplePos);
     }
 
-    const auto mode = getRecMode();
     auto& cur = sq.tracks[(size_t) currentTrack];
 
     // REC replaces what is already on the track (like a tape recorder);
@@ -537,6 +594,10 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
             return false;
         });
         cur.events.erase (newEnd, last);
+        if (mode == RecMode::rec && ! eraseHeld.load())
+            cur.mixEvents.erase (std::remove_if (cur.mixEvents.begin(), cur.mixEvents.end(),
+                                                 [&] (const MixEvent& e) { return e.tick == t && e.pass < pass; }),
+                                 cur.mixEvents.end());
     }
 
     // playback
@@ -576,6 +637,12 @@ void Sequencer::handleExternal (const juce::MidiMessage& m, int samplePos, Seque
     const int ch = m.getChannel();
     if (ch == 0)
     {
+        if (m.isSysEx() && sysexdump::Receiver::isDump (m))
+        {
+            if (dumpReceive.load() && dumpReceiver.add (m))
+                receivedDumps.push_back ({ dumpReceiver.kind, { dumpReceiver.index, dumpReceiver.data } });
+            return;
+        }
         if (m.isSysEx() && ! (midiFilter.load() && ! filterPass[5].load()))
         {
             const int thru = softThru.load();
@@ -711,6 +778,20 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
     portBuf[1].clear();
 
     const juce::SpinLock::ScopedLockType sl (lock);
+
+    // DUMP: a few system exclusive messages per block, so the MIDI port keeps up
+    for (int k = 0; k < 4 && sysexSent < sysexOut.size(); ++k, ++sysexSent)
+    {
+        const auto& [ports, m] = sysexOut[sysexSent];
+        if (ports & 1) portBuf[0].addEvent (m, 0);
+        if (ports & 2) portBuf[1].addEvent (m, 0);
+    }
+    if (sysexSent > 0 && sysexSent == sysexOut.size())
+    {
+        sysexOut.clear();
+        sysexSent = 0;
+    }
+
     Sequence* sp = &sequences[(size_t) currentSeq];
     const bool clockOut = syncOutMode.load() == syncMidiClock;
     const bool mtcOut = syncOutMode.load() == syncTimeCode;
@@ -888,7 +969,15 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
             if (clockIn && playing.load())
             {
                 if (clockStartPending)
+                {
                     clockStartPending = false;     // the first clock is the starting position
+                    // Shift early: the sequence runs this many milliseconds ahead of the master
+                    // (at the sequence's tempo), so the sounds come out in time with it
+                    const auto lead = ticksFromTime (shiftEarlyMs.load() / 1000.0);
+                    for (int64_t k = 0; k < lead; ++k)
+                        if (! advance (i))
+                            break;
+                }
                 else
                     for (int k = 0; k < ppq / 24; ++k)
                         if (! advance (i))
@@ -1003,10 +1092,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
                 tickFrac = 0.0;
                 tick2 = t % juce::jmax<int64_t> (1, sequences[(size_t) juce::jlimit (0, 98, secondSeq)].lengthTicks());
                 if (countInLeft.load() > 0)
-                {
-                    clickPos = 0;
-                    clickFreq = 1500.0f;
-                }
+                    triggerClick (true, t, i);
                 else
                 {
                     // the sync outputs start with the sequence
@@ -1072,13 +1158,9 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
                         // one bar count-in: clicks only, the position does not move
                         --left;
                         countInLeft.store (left);
-                        const int beatTicks = ppq * 4 / juce::jmax (1, sp->tsigDen);
-                        const int done = sp->ticksPerBar() - left;
-                        if (left > 0 && done % beatTicks == 0)
-                        {
-                            clickPos = 0;
-                            clickFreq = 1000.0f;
-                        }
+                        const int done = countInLength() - left;
+                        if (left > 0 && done % clickRateTicks (clickRate) == 0)
+                            triggerClick (false, t, i);
                         if (left == 0)
                             onTick (*sp, t, i);
                         continue;
@@ -1093,7 +1175,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
         if (clickPos >= 0 && i < clickBufLen)
         {
             const float env = std::exp (-clickPos / (float) (rate * 0.008));
-            clickBuf.setSample (0, i, std::sin (juce::MathConstants<float>::twoPi * clickFreq * clickPos / (float) rate) * env * 0.5f);
+            clickBuf.setSample (0, i, std::sin (juce::MathConstants<float>::twoPi * clickFreq * clickPos / (float) rate) * env * 0.5f * clickGain);
             if (++clickPos > rate * 0.05)
                 clickPos = -1;
         }
@@ -1108,6 +1190,40 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
     samplesDone += n;
     tick.store (t);
     midi.swapWith (outBuf);
+}
+
+const juce::StringArray Sequencer::clickRateNames { "1/4", "1/4(3)", "1/8", "1/8(3)", "1/16", "1/16(3)", "1/32", "1/32(3)" };
+
+int Sequencer::clickRateTicks (int index)
+{
+    static const int ticks[] { 96, 64, 48, 32, 24, 16, 12, 8 };
+    return ticks[juce::jlimit (0, 7, index)];
+}
+
+int Sequencer::countInLength() const
+{
+    // one bar: the bar where playing starts
+    const auto& sq = sequences[(size_t) currentSeq];
+    return sq.barTicks (sq.barAt (tick.load()));
+}
+
+void Sequencer::triggerClick (bool accent, int64_t t, int samplePos)
+{
+    const float vol = (float) juce::jlimit (0, 100, clickVolume.load()) / 100.0f;
+    const int src = clickSource.load();
+    if (src <= 0)
+    {
+        clickPos = 0;
+        clickFreq = accent ? 1500.0f : 1000.0f;
+        clickGain = vol;
+        return;
+    }
+    // DRUM1..4: the click plays the accent / normal pad's note on that drum
+    const int note = juce::jlimit (0, 127, (accent ? clickAccentNote : clickNormalNote).load());
+    const int velo = juce::jlimit (1, 127, juce::roundToInt ((float) (accent ? clickAccentVelo : clickNormalVelo).load() * vol));
+    const int channel = juce::jlimit (1, 4, src);
+    emit (0, juce::MidiMessage::noteOn (channel, note, (juce::uint8) velo), samplePos);
+    addOff (t + 12, note, channel, 0);
 }
 
 void Sequencer::addClick (juce::AudioBuffer<float>& out)

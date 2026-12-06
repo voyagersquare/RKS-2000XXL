@@ -9,6 +9,7 @@
 #include "engine/Sequencer.h"
 
 #include <iostream>
+#include <memory>
 
 using namespace rks;
 
@@ -35,8 +36,8 @@ void testProject()
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
 
-    Sampler sampler;
-    Sequencer seq;
+    auto samplerPtr = std::make_unique<Sampler>(); auto& sampler = *samplerPtr;
+    auto seqPtr = std::make_unique<Sequencer>(); auto& seq = *seqPtr;
     auto s = sine (3000, 2, 44100.0);
     s.name = juce::String::fromUTF8 ("Kick Čžš");
     s.start = 100;
@@ -107,8 +108,8 @@ void testProject()
     CHECK (saved.wasOk());
     CHECK (tf.getFile().getSize() > 1000);
 
-    Sampler s2;
-    Sequencer q2;
+    auto s2Ptr = std::make_unique<Sampler>(); auto& s2 = *s2Ptr;
+    auto q2Ptr = std::make_unique<Sequencer>(); auto& q2 = *q2Ptr;
     const auto loaded = project::load (tf.getFile(), s2, q2, formats);
     CHECK (loaded.wasOk());
     {
@@ -176,7 +177,7 @@ void testPrograms()
             CHECK (d.type == t && d.value == v);
         }
 
-    Sampler s;
+    auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr;
     s.addSound (sine (100, 1, 44100.0));
     s.addSound (sine (100, 1, 44100.0));
     s.addSound (sine (100, 1, 44100.0));
@@ -234,7 +235,7 @@ float energy (const juce::AudioBuffer<float>& b, int ch)
 
 void testMixer()
 {
-    Sampler s;
+    auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr;
     s.prepare (44100.0, 512);
     s.addSound (sine (6000, 1, 44100.0));
     auto& np = *s.getProgram (0).forNote (37);
@@ -362,7 +363,7 @@ void testMpcFiles()
     CHECK (mpcfile::fileName ("Kick: 1", ".snd") == "Kick_ 1.SND");
 
     // PGM
-    Sampler s;
+    auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr;
     s.addSound (sine (100, 1, 44100.0));
     s.addSound (sine (100, 1, 44100.0));
     s.editSound (0, [] (Sample& x) { x.name = "KICK"; });
@@ -411,7 +412,7 @@ void testMpcFiles()
     st.padToInternal = false;
     const auto aps = mpcfile::writeAps (s, "ALL_PGMS", st);
     CHECK (mpcfile::apsSoundNames (aps).joinIntoString (",") == "KICK,SNARE");
-    Sampler s2;
+    auto s2Ptr = std::make_unique<Sampler>(); auto& s2 = *s2Ptr;
     mpcfile::ApsSettings st2;
     CHECK (mpcfile::readAps (aps, s2, { 0, 1 }, st2));
     CHECK (! st2.padToInternal);
@@ -490,7 +491,7 @@ void testRealFiles (const juce::String& dir)
         std::cout << "\n";
     }
     auto aps = load ((dir + "Aps/ALL_PGMS.APS"));
-    Sampler s; mpcfile::ApsSettings st;
+    auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr; mpcfile::ApsSettings st;
     for (auto n : { "M", "ML" }) { Sample a; a.name = n; a.data.setSize (1, 10); a.end = 10; s.addSound (std::move (a)); }
     std::cout << "aps names " << mpcfile::apsSoundNames (aps).joinIntoString (",") << " read " << mpcfile::readAps (aps, s, { 0, 1 }, st)
               << " pgms " << s.getNumPrograms() << " name " << s.getProgram (0).name << "\n";
@@ -502,7 +503,8 @@ void testRealFiles (const juce::String& dir)
                            << " t0 events=" << sq.tracks[0].events.size() << " drum=" << sq.tracks[0].drum << " out=" << sq.tracks[0].midiOut << "\n";
     for (auto& e : sq.tracks[0].events) std::cout << "  " << e.tick << " n" << e.note << " v" << e.velocity << " d" << e.duration << " var " << e.varType << "/" << e.tune << "\n";
     auto all = load ((dir + "All/ALL.ALL"));
-    std::array<Sequence, 99> seqs;
+    auto seqsPtr = std::make_unique<std::array<Sequence, 99>>();
+    auto& seqs = *seqsPtr;
     std::cout << "all " << mpcfile::readAll (all, seqs) << " s1=" << seqs[0].name << " used=" << seqs[0].used << " tempo=" << seqs[0].tempo
               << " s2=" << seqs[1].name << " " << seqs[1].used << " t0=" << seqs[0].tracks[0].name << " drum " << seqs[0].tracks[0].drum << "\n";
 }
@@ -564,7 +566,7 @@ void testSoundEdit()
     p.reset();
     CHECK (std::abs (c->data.getSample (0, 10) - 0.5f * (float) std::sin (10 * 0.05)) < 1.0e-6f); // still alive
 
-    Sampler smp;
+    auto smpPtr = std::make_unique<Sampler>(); auto& smp = *smpPtr;
     smp.addSound (sine (100, 1, 44100.0));
     smp.addSound (sine (200, 1, 44100.0));
     smp.getProgram (0).forNote (40)->sampleIndex = 1;
@@ -648,7 +650,8 @@ void testRecorder()
 // SAVE ALL (.ALL) and loading it back: sequences, notes, tracks, songs
 void testAllRoundTrip()
 {
-    Sequencer sq;
+    auto sqPtr = std::make_unique<Sequencer>();
+    auto& sq = *sqPtr;
     auto& a = sq.sequences[0];
     a.used = true; a.name = "Groove"; a.tempo = 93.5; a.bars = 3; a.tsigNum = 3; a.tsigDen = 4; a.loop = false;
     auto& t = a.tracks[2];
@@ -665,7 +668,8 @@ void testAllRoundTrip()
 
     const auto mb = mpcfile::writeAll (sq);
     CHECK ((mb.getSize() - (2064 + 99 * 18 + 20 * 528)) % 16 == 0);
-    std::array<Sequence, 99> seqs;
+    auto seqsPtr = std::make_unique<std::array<Sequence, 99>>();
+    auto& seqs = *seqsPtr;
     CHECK (mpcfile::readAll (mb, seqs));
     CHECK (seqs[0].used && seqs[0].name.trim() == "Groove");
     CHECK (std::abs (seqs[0].tempo - 93.5) < 0.01);
@@ -728,9 +732,11 @@ void testBarTsigAndTempo()
     CHECK (m.tempoChanges.size() == 1 && m.tempoChanges[0].ratio == 1500);
 
     // .ALL keeps the bar signatures
-    Sequencer sq;
+    auto sqPtr = std::make_unique<Sequencer>();
+    auto& sq = *sqPtr;
     sq.sequences[0] = s;
-    std::array<Sequence, 99> seqs;
+    auto seqsPtr = std::make_unique<std::array<Sequence, 99>>();
+    auto& seqs = *seqsPtr;
     CHECK (mpcfile::readAll (mpcfile::writeAll (sq), seqs));
     CHECK (seqs[0].bars == 4 && seqs[0].numOf (1) == 4 && seqs[0].numOf (2) == 7 && seqs[0].denOf (3) == 8);
     CHECK (seqs[0].lengthTicks() == s.lengthTicks());
@@ -756,7 +762,8 @@ void testDumpAndMix()
     CHECK (! rx2.add (msgs[0]) && ! rx2.add (msgs[2]) && ! rx2.add (msgs[3]));
 
     // recorded mixer changes play back
-    Sequencer q;
+    auto qPtr = std::make_unique<Sequencer>();
+    auto& q = *qPtr;
     q.prepare (44100.0, 512);
     auto& s = q.sequences[0];
     s.used = true; s.bars = 1;
@@ -775,7 +782,7 @@ void testDumpAndMix()
 
 void testPadLights()
 {
-    Sampler s;
+    auto sPtr = std::make_unique<Sampler>(); auto& s = *sPtr;
     s.prepare (44100.0, 512);
     juce::AudioBuffer<float> out (Sampler::maxOutputs, 512);
     CHECK (s.noteHitCount (1, 40) == 0);

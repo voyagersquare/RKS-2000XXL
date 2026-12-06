@@ -57,10 +57,10 @@ void Machine::pollDumps()
         }
         else if (kind == sysexdump::allSeqs)
         {
-            std::array<Sequence, 99> seqs;
-            if (mpcfile::readAll (data, seqs))
+            auto seqs = std::make_unique<std::array<Sequence, 99>>();   // too big for the stack
+            if (mpcfile::readAll (data, *seqs))
             {
-                sequencer.sequences = std::move (seqs);
+                sequencer.sequences = std::move (*seqs);
                 mpcfile::readAllSongs (data, sequencer.songs, sequencer.defaultSongName);
                 dumpStatus = "Received: all sequences & songs";
             }

@@ -5,6 +5,7 @@
 #include "engine/Sequencer.h"
 
 #include <iostream>
+#include <memory>
 
 using namespace rks;
 using RecMode = Sequencer::RecMode;
@@ -19,7 +20,8 @@ constexpr int block = 480; // 10 ms
 
 struct Rig
 {
-    Sequencer s;
+    std::unique_ptr<Sequencer> sp = std::make_unique<Sequencer>();   // too big for a Windows stack
+    Sequencer& s = *sp;
     std::vector<std::pair<int64_t, int>> played; // (tick when emitted, note) for note-ons
 
     Rig()

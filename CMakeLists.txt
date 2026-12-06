@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(RKS2000XXL VERSION 0.8.0 LANGUAGES C CXX)
+project(RKS2000XXL VERSION 0.8.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,6 @@ target_sources(RKS2000XXL PRIVATE
     src/MainComponent.cpp
     src/engine/Sampler.cpp
     src/engine/Voice.cpp
-    src/engine/DefaultKit.cpp
     src/engine/Sequencer.cpp
     src/lcd/LcdScreen.cpp
     src/os/Machine.cpp

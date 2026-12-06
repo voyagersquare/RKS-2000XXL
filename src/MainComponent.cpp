@@ -1,6 +1,5 @@
 #include "MainComponent.h"
 #include "os/DiskScreens.h"
-#include "engine/DefaultKit.h"
 #include "os/Project.h"
 
 namespace rks
@@ -146,7 +145,7 @@ private:
 MainComponent::MainComponent()
 {
     formats.registerBasicFormats();
-    loadDefaultKit (sampler);
+    // like the instrument after power-on: empty sound memory, no preset kit
 
     settings = std::make_unique<juce::PropertiesFile> (settingsOptions());
     recentProjects.setMaxNumberOfItems (10);
@@ -501,7 +500,6 @@ void MainComponent::newProject()
     askToSaveThen ([this]
     {
         project::clear (sampler, sequencer);
-        loadDefaultKit (sampler);
         machine.resetAfterLoad();
         projectChanged ({});
     });

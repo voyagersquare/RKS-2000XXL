@@ -27,7 +27,7 @@ struct TrimState
     bool fixLength = false;     // Smpl Lngth: VARI / FIX
     bool fixLoopLength = false; // Loop Lngth: VARI / FIX
     bool loopShowsEnd = false;  // LOOP screen: Lngth: or End:
-    int zoneCount = 1, zone = 0;
+    int zoneCount = 16, zone = 0;   // the instrument divides a sound into 16 zones by default
     std::vector<std::pair<int, int>> zones;
     int zonesForSound = -1;
     const void* zonesForData = nullptr;

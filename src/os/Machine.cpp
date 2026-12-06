@@ -325,7 +325,12 @@ void Machine::handleButtonDown (const juce::String& id)
             showScreen (std::make_unique<NextSeqScreen> (*this));
     }
     else if (id == "OPEN_WINDOW") { if (screen) screen->onOpenWindow(); }
-    else if (id.length() == 2 && id[0] == 'F') { if (screen) screen->onFunction (id.getLastCharacters (1).getIntValue()); }
+    else if (id.length() == 2 && id[0] == 'F')
+    {
+        if (auto* fs = dynamic_cast<FieldScreen*> (screen.get()))
+            fs->commitTyped();   // e.g. a number typed and then DO IT
+        if (screen) screen->onFunction (id.getLastCharacters (1).getIntValue());
+    }
     else if (id == "CURSOR_LEFT")  { if (screen) screen->onCursor (-1, 0); }
     else if (id == "CURSOR_RIGHT") { if (screen) screen->onCursor (1, 0); }
     else if (id == "CURSOR_UP")    { if (screen) screen->onCursor (0, -1); }

@@ -197,7 +197,7 @@ FieldScreen::Field TrimScreenBase::soundField (int x, int y, int width)
     f.text = [this]
     {
         auto s = sound();
-        return s == nullptr ? juce::String ("(no sound)") : s->name + (s->isStereo() ? " (ST)" : "");
+        return s == nullptr ? juce::String ("(no sound)") : s->name.paddedRight (' ', 16) + (s->isStereo() ? " (ST)" : "");
     };
     f.wheel = [this] (int st) { stepSound (st); };
     return f;
@@ -332,12 +332,12 @@ TrimScreen::TrimScreen (Machine& m) : TrimScreenBase (m)
     page = 0;
     fields.push_back (soundField (0, 0, 21));
     fields.push_back (playXField (150, 0));
-    addFrameField (frameField ("St:", 0, 40, [] (const Sample& s) { return s.start; },
+    addFrameField (frameField ("St:", 8, 10, [] (const Sample& s) { return s.start; },
                                [] (Sample& s, int v) { setStart (s, v, state.fixLength); }));
-    addFrameField (frameField ("End:", 72, 40, [] (const Sample& s) { return endOf (s); },
+    addFrameField (frameField ("End:", 98, 10, [] (const Sample& s) { return endOf (s); },
                                [] (Sample& s, int v) { setEnd (s, v, state.fixLength); }));
     Field view;
-    view.label = "View:"; view.x = 156; view.y = 40; view.width = 5;
+    view.label = "View:"; view.x = 186; view.y = 10; view.width = 5;
     view.text = [this] { auto s = sound(); return (s != nullptr && s->isStereo()) ? juce::String (state.view == 0 ? "LEFT" : "RIGHT") : juce::String(); };
     view.wheel = [] (int st) { state.view = st > 0 ? 1 : 0; };
     fields.push_back (view);
@@ -347,7 +347,7 @@ void TrimScreen::draw (LcdScreen& lcd)
 {
     FieldScreen::draw (lcd);
     if (auto s = sound())
-        drawWave (lcd, 0, 10, 248, 30, 0, s->numFrames(), s->start, endOf (*s));
+        drawWave (lcd, 0, 20, 248, 29, 0, s->numFrames(), s->start, endOf (*s));
     drawCommon (lcd, { "TRIM", "LOOP", "ZONE", "PARAMS", "EDIT", "PLAY X" });
 }
 
@@ -365,18 +365,18 @@ LoopScreen::LoopScreen (Machine& m) : TrimScreenBase (m)
     page = 1;
     fields.push_back (soundField (0, 0, 21));
     fields.push_back (playXField (150, 0));
-    addFrameField (frameField ("To:", 0, 40, [] (const Sample& s) { return s.loopTo; },
+    addFrameField (frameField ("To:", 8, 10, [] (const Sample& s) { return s.loopTo; },
                                [] (Sample& s, int v) { setLoopTo (s, v, state.fixLoopLength); }));
     Field which;
-    which.x = 66; which.y = 40; which.width = 6;
+    which.x = 80; which.y = 10; which.width = 6;
     which.text = [] { return juce::String (state.loopShowsEnd ? "End:" : "Lngth:"); };
     which.wheel = [] (int st) { state.loopShowsEnd = st > 0; };
     fields.push_back (which);
-    addFrameField (frameField ("", 102, 40,
+    addFrameField (frameField ("", 116, 10,
                                [] (const Sample& s) { return state.loopShowsEnd ? endOf (s) : endOf (s) - s.loopTo; },
                                [] (Sample& s, int v) { setLoopEnd (s, state.loopShowsEnd ? v : s.loopTo + v, false); }));
     Field loop;
-    loop.label = "Loop:"; loop.x = 162; loop.y = 40; loop.width = 3;
+    loop.label = "Loop:"; loop.x = 186; loop.y = 10; loop.width = 3;
     loop.text = [this] { auto s = sound(); return s == nullptr ? juce::String() : juce::String (s->loop ? "ON" : "OFF"); };
     loop.wheel = [this] (int st) { edit ([st] (Sample& s) { s.loop = st > 0; }); };
     fields.push_back (loop);
@@ -386,7 +386,7 @@ void LoopScreen::draw (LcdScreen& lcd)
 {
     FieldScreen::draw (lcd);
     if (auto s = sound())
-        drawWave (lcd, 0, 10, 248, 30, 0, s->numFrames(), s->loopTo, endOf (*s));
+        drawWave (lcd, 0, 20, 248, 29, 0, s->numFrames(), s->loopTo, endOf (*s));
     drawCommon (lcd, { "TRIM", "LOOP", "ZONE", "PARAMS", "EDIT", "PLAY X" });
 }
 
@@ -428,7 +428,7 @@ ZoneScreen::ZoneScreen (Machine& m) : TrimScreenBase (m)
     for (int i = 0; i < 2; ++i)
     {
         Field f;
-        f.label = i == 0 ? "St:" : "End:"; f.x = i == 0 ? 0 : 72; f.y = 40; f.width = 8;
+        f.label = i == 0 ? "St:" : "End:"; f.x = i == 0 ? 8 : 98; f.y = 10; f.width = 8;
         f.text = [this, i]
         {
             if (sound() == nullptr) return juce::String();
@@ -455,7 +455,7 @@ ZoneScreen::ZoneScreen (Machine& m) : TrimScreenBase (m)
         addFrameField (f);
     }
     Field zone;
-    zone.label = "Zone:"; zone.x = 156; zone.y = 40; zone.width = 2;
+    zone.label = "Zone:"; zone.x = 190; zone.y = 10; zone.width = 2;
     zone.text = [] { return juce::String (state.zone + 1).paddedLeft (' ', 2); };
     zone.wheel = [this] (int st) { ensureZones(); state.zone = juce::jlimit (0, state.zoneCount - 1, state.zone + st); };
     fields.push_back (zone);
@@ -468,11 +468,12 @@ void ZoneScreen::draw (LcdScreen& lcd)
     {
         ensureZones();
         const auto z = state.zones[(size_t) state.zone];
-        drawWave (lcd, 0, 10, 248, 30, 0, s->numFrames(), z.first, z.second);
-        for (const auto& zz : state.zones) // zone borders
+        drawWave (lcd, 0, 20, 248, 29, 0, s->numFrames(), z.first, z.second);
+        for (size_t k = 1; k < state.zones.size(); ++k) // zone borders: dotted lines through the wave
         {
-            const int col = (int) ((int64_t) zz.first * 248 / juce::jmax (1, s->numFrames()));
-            lcd.vline (juce::jlimit (0, 247, col), 10, 12);
+            const int col = juce::jlimit (0, 247, (int) ((int64_t) state.zones[k].first * 248 / juce::jmax (1, s->numFrames())));
+            for (int y = 20; y < 49; y += 2)
+                lcd.set (col, y, ! lcd.get (col, y));
         }
     }
     drawCommon (lcd, { "TRIM", "LOOP", "ZONE", "PARAMS", "EDIT", "PLAY X" });

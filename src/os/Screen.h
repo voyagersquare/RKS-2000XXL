@@ -76,6 +76,8 @@ public:
     void onCursor (int dx, int dy) override;
     void onDigit (int d) override;
     void onEnter() override;
+    // digits typed into a numeric field take effect (before a function key acts on the value)
+    void commitTyped();
 
 protected:
     // drawn before the fields (frames, static text)

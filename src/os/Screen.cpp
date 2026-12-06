@@ -87,6 +87,14 @@ void FieldScreen::onEnter()
     machine.requestRedraw();
 }
 
+void FieldScreen::commitTyped()
+{
+    if (typed.isNotEmpty() && juce::isPositiveAndBelow (focus, (int) fields.size()))
+        if (auto& n = fields[(size_t) focus].numeric)
+            n (typed.getIntValue());
+    typed.clear();
+}
+
 void FieldScreen::drawSoftKeys (LcdScreen& lcd, const std::array<juce::String, 6>& labels)
 {
     // six boxes on the bottom line, one above each F key

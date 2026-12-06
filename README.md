@@ -57,7 +57,7 @@ kliknite *More info* → *Run anyway*.
 
 | Stavka | Prečac | Što radi |
 |---|---|---|
-| Novi projekt | Ctrl+N | prazna memorija + ugrađeni kit (pita za spremanje promjena) |
+| Novi projekt | Ctrl+N | prazna memorija, bez zvukova (pita za spremanje promjena) |
 | Otvori projekt… / Nedavni projekti | Ctrl+O | učitava `.rksp` projekt |
 | Spremi projekt / Spremi kao… | Ctrl+S / Ctrl+Shift+S | sprema sve: zvukove, 24 programa, 99 sekvenci, postavke |
 | Uvezi zvuk na pad… | Ctrl+I | WAV/AIFF/FLAC na zadnji udareni pad |
@@ -113,7 +113,8 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
 - Sampler: 32 glasa s krađom glasova, 12 dB/okt rezonantni low-pass filtar po glasu,
   attack/decay ovojnice (Dcy md END/START), POLY/MONO/NOTE OFF, Mute Assign, panorama.
 - Zadana dodjela nota padovima kao na originalu (A01 = 37, A02 = 36, A03 = 42 …).
-- Ugrađeni sintetizirani drum kit na banci A, pa padovi sviraju odmah.
+- Program se pokreće prazan, kao instrument nakon uključivanja: bez zvukova i bez preseta. Zvukovi se
+  učitavaju preko LOAD (SHIFT + 3), sampliraju (SHIFT + 4) ili uvoze (Ctrl+I).
 - FULL LEVEL, 16 LEVELS, PAD BANK A–D, TAP TEMPO.
 - **Sekvencer (v0.2):** 99 sekvenci × 64 tracka, 96 PPQ, REC/OVERDUB, timing correct, count-in,
   automatski OVERDUB u petlji, produživanje taktova pri snimanju bez petlje, NOTE REPEAT,
@@ -197,6 +198,11 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
     bira sekvencu), Sustain pedal to Duration, MIDI filter (Type + Pass?), MONITR (aktivnost kanala).
   - MAIN, OPEN WINDOW na MIDI kanalu = **MIDI Output**: Soft thru (OFF, AS TRACK, OMNI-A/B/AB),
     Device name (ime uređaja za 1A–16B, prikazuje se na MAIN ekranu), MONITR, PANIC (all notes off).
+
+- **TRIM / LOOP / ZONE (v0.8.1):** St/End/Zone red je odmah ispod imena zvuka, val ispod njega, kao na
+  originalu. ZONE: zvuk je po defaultu podijeljen na 16 jednakih zona (kao na originalu); OPEN WINDOW na `Zone:` =
+  Number of zones (1–16) i DO IT ga dijeli ponovo;
+  granice zona se vide kao točkaste crte, `Zone:` bira zonu, St/End je pomiču, PLAY X = ZONE je svira.
 
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 

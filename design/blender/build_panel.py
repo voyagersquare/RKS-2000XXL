@@ -302,9 +302,9 @@ def worn_rubber(name, rgb):
 BLUE_BODY = srgb("#2e3f96")
 M = {
     # the body: deep blue metallic paint, like the real machine
-    "body": worn_metal_paint("body", BLUE_BODY, edge_box=(-10, -10, W + 10, L["body"]["topPanelBottom"]),
+    "body": worn_metal_paint("body", BLUE_BODY, edge_box=(0, 0, W, L["body"]["topPanelBottom"] + 6),
                              edge_px=24.0),
-    "bodyFront": mat("bodyFront", srgb("#2a2b30"), rough=0.45, spec=0.4),
+    "bodyFront": mat("bodyFront", srgb("#1e1f23"), rough=0.5, spec=0.35),
     # the pad and knob areas: a slightly darker blue plate with a light rim
     "panelGray": worn_metal_paint("panelNavy", srgb("#25348a"), rough=0.38, metal=0.5, coat=0.5, chips=0.6),
     "labelWhite": worn_metal_paint("panelLight", srgb("#3149a8"), rough=0.36, metal=0.5, coat=0.5, chips=0.4),
@@ -337,7 +337,10 @@ M = {
     "ledOffGreen": mat("ledOffGreen", srgb("#1d3a1a"), rough=0.2, spec=0.8),
     "fLabel": mat("fLabel", srgb("#dfe3ee"), rough=0.6, spec=0.2),
     "floor": mat("floor", srgb("#141416"), rough=0.8, spec=0.2),
-    "drive": mat("drive", srgb("#3a3b40"), rough=0.5, spec=0.4),
+    "drive": mat("drive", srgb("#34353a"), rough=0.5, spec=0.4),
+    "frontLip": mat("frontLip", srgb("#55575d"), rough=0.5, spec=0.35),
+    "disk": mat("disk", srgb("#3c3e44"), rough=0.45, spec=0.4),
+    "labelPaper": mat("labelPaper", srgb("#e9e6dc"), rough=0.8, spec=0.15),
 }
 
 # ---------------------------------------------------------------- primitives
@@ -422,25 +425,89 @@ def text(t, x, y, size, z, material=None, align="CENTER", valign="CENTER", bold=
 TOP = 12.0  # panel surface height (px)
 BOTTOM_Y = L["body"]["topPanelBottom"]
 
-# main top plate (slightly larger than image so edges fall off-frame)
-body = rounded_box("body", -10, -10, W + 10, BOTTOM_Y, -60, TOP, 6, M["body"], seg=6)
+CV = L.get("canvas", {"left": 0, "top": 0, "right": 0, "bottom": 0})
 
-# front chamfer: from the top plate down towards the front, visible from above
-me = bpy.data.meshes.new("front")
-bm = bmesh.new()
-coords = [(-10, BOTTOM_Y, TOP), (W + 10, BOTTOM_Y, TOP),
-          (W + 10, BOTTOM_Y + 58, -40), (-10, BOTTOM_Y + 58, -40)]
-vs = [bm.verts.new(P(*c)) for c in coords]
-bm.faces.new(vs)
-bm.to_mesh(me)
-bm.free()
-front = link(bpy.data.objects.new("front", me))
-front.data.materials.append(M["bodyFront"])
-sol = front.modifiers.new("solid", "SOLIDIFY")
-sol.thickness = 4 * U
 
-# a little shelf/floor under everything (dark table) visible below the front
-floor = rounded_box("floor", -400, -400, W + 400, H + 400, -120, -100, 0, M["floor"])
+def prism(name, x0, x1, profile, material, bevel=0.0, seg=6):
+    """a solid made by extruding a (y, z) outline (reference px) from x0 to x1"""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    left = [bm.verts.new(P(x0, y, z)) for (y, z) in profile]
+    right = [bm.verts.new(P(x1, y, z)) for (y, z) in profile]
+    n = len(profile)
+    bm.faces.new(left[::-1])
+    bm.faces.new(right)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((left[i], left[j], right[j], right[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    ob = link(bpy.data.objects.new(name, me))
+    ob.data.materials.append(material)
+    if bevel > 0:
+        md = ob.modifiers.new("bevel", "BEVEL")
+        md.width = bevel * U
+        md.segments = seg
+        md.limit_method = "ANGLE"
+        md.angle_limit = math.radians(25)
+        md.harden_normals = True
+        for f in ob.data.polygons:
+            f.use_smooth = True
+    return ob
+
+
+# main top plate: its outline is visible now (rounded corners, worn edges)
+body = rounded_box("body", 0, 0, W, BOTTOM_Y + 6, -60, TOP, 12, M["body"], seg=8)
+
+# rear: the lower, dark back of the case behind the panel, with the jacks along it
+rear = rounded_box("rear", 4, -CV["top"] + 14, W - 4, 20, -70, TOP - 14, 10, M["bodyFront"], seg=6)
+for i in range(7):
+    jx = 1150 + i * 42
+    cylinder("jack_nut_%d" % i, jx, -26, 12, TOP - 14, TOP - 8, M["sliderCap"], verts=6, bevel=1.0)
+    cylinder("jack_ring_%d" % i, jx, -26, 8.5, TOP - 8, TOP - 6, M["knob"], verts=48, bevel=1.0)
+    cylinder("jack_hole_%d" % i, jx, -26, 4.5, TOP - 6, TOP - 5.8, M["slot"], verts=32)
+for i, jx in enumerate((930, 975, 1020)):
+    cylinder("rear_knob_%d" % i, jx, -28, 13, TOP - 14, TOP - 2, M["knob"], verts=64, bevel=2.0)
+
+# front: the dark front of the case, bent down from the panel and rounded round the sides,
+# then a lighter lip underneath
+FB = BOTTOM_Y
+front = prism("front", 2, W - 2, [(FB - 40, -60), (FB - 40, TOP - 1), (FB + 4, TOP - 1),
+                                  (FB + 96, -46), (FB + 104, -70), (FB - 40, -70)],
+              M["bodyFront"], bevel=26, seg=10)
+lip = prism("front_lip", 12, W - 12, [(FB + 60, -100), (FB + 60, -60), (FB + 101, -62),
+                                      (FB + 122, -92), (FB + 122, -100)],
+            M["frontLip"], bevel=14, seg=6)
+
+# the floppy disk drive in the front, with a disk in it
+DX0, DX1 = 96, 420
+drive = prism("drive_bezel", DX0, DX1, [(FB + 28, -30), (FB + 28, -2), (FB + 34, -6),
+                                       (FB + 84, -42), (FB + 92, -54), (FB + 92, -60), (FB + 28, -60)],
+              M["drive"], bevel=4, seg=3)
+prism("drive_slot", DX0 + 22, DX1 - 70, [(FB + 70, -36), (FB + 71, -29), (FB + 79, -36), (FB + 78, -43)],
+      M["slot"])
+prism("drive_eject", DX1 - 52, DX1 - 18, [(FB + 64, -26), (FB + 66, -24), (FB + 76, -31), (FB + 74, -34)],
+      M["bezelLip"], bevel=1.5, seg=2)
+cylinder("drive_led", DX1 - 35, FB + 52, 3.0, -19, -15, M["ledOffGreen"], verts=16, bevel=1.0)
+# the disk sticks out of the slot and down past the front edge
+disk = prism("disk", DX0 + 34, DX1 - 84, [(FB + 74, -36), (FB + 76, -31), (FB + 196, -112),
+                                         (FB + 192, -118)], M["disk"], bevel=2.5, seg=3)
+# its label (generic: our own)
+DISK_SLOPE = 81.0 / 120.0
+
+
+def disk_z(y):
+    """height of the disk's top face at reference y"""
+    return -31.0 - (y - (FB + 76)) * DISK_SLOPE
+
+
+prism("disk_label", DX0 + 46, DX1 - 96, [(FB + 116, disk_z(FB + 116) - 0.5), (FB + 186, disk_z(FB + 186) - 0.5),
+                                        (FB + 186, disk_z(FB + 186) + 0.4), (FB + 116, disk_z(FB + 116) + 0.4)],
+      M["labelPaper"])
+
+# the table under it all
+floor = rounded_box("floor", -400, -400, W + 400, H + 400, -160, -140, 0, M["floor"])
 
 # ---------------------------------------------------------------- printed panels
 for i, p in enumerate(L["panels"]):
@@ -464,13 +531,13 @@ for (xa, ya, xb, yb) in L["lines"]:
 # ---------------------------------------------------------------- LCD
 bx0, by0, bx1, by1 = L["lcd"]["bezel"]
 gx0, gy0, gx1, gy1 = L["lcd"]["glass"]
-rounded_box("bezel_base", bx0, by0, bx1, by1, TOP, TOP + 9, 7, M["bezel"], seg=5)
+rounded_box("bezel_base", bx0, by0 - 56, bx1, by1, TOP - 14, TOP + 9, 8, M["bezel"], seg=6)
 # upper "visor" strip of the bezel (it is thicker above the glass)
-rounded_box("bezel_visor", bx0 + 50, by0 + 6, bx1 - 50, by0 + 46, TOP + 9, TOP + 12, 4, M["bezel"], seg=3)
+rounded_box("bezel_visor", bx0 + 10, by0 - 50, bx1 - 10, by0 + 46, TOP + 9, TOP + 13, 6, M["bezel"], seg=4)
 # recessed glass well
 rounded_box("lcd_glass", gx0, gy0, gx1, gy1, TOP + 4.5, TOP + 9.5, 2, M["lcd"], seg=2)
 # printed strip above the glass
-rounded_box("visor_strip", gx0, by0 + 30, gx1, by0 + 44, TOP + 12, TOP + 12.3, 1, M["bezelLip"], seg=1)
+rounded_box("visor_strip", gx0, by0 + 30, gx1, by0 + 44, TOP + 13, TOP + 13.3, 1, M["bezelLip"], seg=1)
 
 # ---------------------------------------------------------------- buttons
 BTN_H = 13.0
@@ -612,25 +679,27 @@ text(L["productName"], 1432, 78, 34, TOP + 0.4, M["ink"], align="RIGHT")
 rounded_box("brand_bar", 1010, 108, 1432, 111, TOP, TOP + 0.4, 0, M["inkYellow"]).visible_shadow = False
 text("SAMPLER  /  MIDI SEQUENCER", 1432, 126, 9, TOP + 0.4, M["inkYellow"], align="RIGHT")
 # small print on the visor strip above the glass
-text(L["productName"] + "   16-BIT SAMPLER  /  MIDI SEQUENCER", gx0 + 8, by0 + 37, 5.5, TOP + 12.4,
+text(L["productName"] + "   16-BIT SAMPLER  /  MIDI SEQUENCER", gx0 + 8, by0 + 37, 5.5, TOP + 13.4,
      M["inkWhite"], align="LEFT", bold=False)
 
-# a floppy disk drive in the front edge, lower left
-DY = BOTTOM_Y + 12
-rounded_box("drive_face", 70, DY, 380, DY + 30, -10, 9, 3, M["drive"], seg=2)
-rounded_box("drive_slot", 95, DY + 9, 330, DY + 15, 8.5, 9.5, 1, M["slot"], seg=1)
-rounded_box("drive_eject", 340, DY + 17, 365, DY + 25, 8.5, 11, 2, M["bezelLip"], seg=2)
-cylinder("drive_led", 350, DY + 8, 2.2, 8.5, 10, M["ledOffGreen"], verts=16)
+# writing on the disk label (sloped like the disk: a few lines of own text)
+for i, (t, sz) in enumerate((("RKS DISK  01", 9), ("DRUM KITS / SEQ", 6.5))):
+    ty = FB + 140 + i * 18
+    ob = text(t, (DX0 + DX1 - 14) / 2 - 20, ty, sz, 0, M["inkDark"], bold=(i == 0))
+    ob.location.z = (disk_z(ty) + 0.9) * U
+    ob.rotation_euler = (math.atan(DISK_SLOPE), 0, 0)
 
 # ---------------------------------------------------------------- camera, light, render settings
 cam_data = bpy.data.cameras.new("cam")
 cam_data.type = "ORTHO"
-cam_data.ortho_scale = W * U
+CW = W + CV["left"] + CV["right"]
+CH = H + CV["top"] + CV["bottom"]
+cam_data.ortho_scale = max(CW, CH) * U
 cam_data.clip_start = 0.01
 cam_data.clip_end = 10
 cam = bpy.data.objects.new("cam", cam_data)
 scene.collection.objects.link(cam)
-cam.location = P(W / 2, H / 2, 2000)
+cam.location = P(-CV["left"] + CW / 2, -CV["top"] + CH / 2, 2000)
 scene.camera = cam
 
 sun_data = bpy.data.lights.new("sun", "SUN")
@@ -675,8 +744,8 @@ scene.cycles.device = "CPU"
 scene.cycles.samples = SAMPLES
 scene.cycles.use_denoising = True
 scene.cycles.max_bounces = 4
-scene.render.resolution_x = int(round(W * SCALE))
-scene.render.resolution_y = int(round(H * SCALE))
+scene.render.resolution_x = int(round(CW * SCALE))
+scene.render.resolution_y = int(round(CH * SCALE))
 scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"

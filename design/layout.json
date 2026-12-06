@@ -2,6 +2,8 @@
   "_comment": "Panel layout in reference pixels (the reference photo of the original panel is 1458 x 1111; it is kept out of git in reference/private/). x,y = centre of control. Used by design/blender/build_panel.py and by the app (embedded as BinaryData).",
   "width": 1458,
   "height": 1111,
+  "canvas": { "left": 26, "top": 78, "right": 26, "bottom": 150,
+              "_comment": "the render reaches this far around the 0..width x 0..height panel: rear edge with jacks, LCD hood, front edge, floppy disk" },
   "body": {
     "topPanelBottom": 1040
   },

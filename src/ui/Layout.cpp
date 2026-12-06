@@ -54,6 +54,31 @@ Layout Layout::fromJson (const juce::String& json)
     L.sliderBottom = num (s["trackBottom"]);
     L.capW = num (s["capW"]);
     L.capH = num (s["capH"]);
+
+    // the render reaches beyond the panel (rear edge, front edge, floppy disk): move everything
+    // by the left / top margins and make the canvas that much bigger
+    const auto c = root["canvas"];
+    if (c.isObject())
+    {
+        const float dx = num (c["left"]), dy = num (c["top"]);
+        L.width += dx + num (c["right"]);
+        L.height += dy + num (c["bottom"]);
+        L.lcdActive.translate (dx, dy);
+        for (auto& b : L.buttons)
+        {
+            b.r.translate (dx, dy);
+            if (b.led.has_value())
+                b.led = *b.led + juce::Point<float> (dx, dy);
+        }
+        for (auto& p : L.pads)
+            p.r.translate (dx, dy);
+        for (auto& k : L.knobs)
+            k.c += { dx, dy };
+        L.wheelCentre += { dx, dy };
+        L.sliderX += dx;
+        L.sliderTop += dy;
+        L.sliderBottom += dy;
+    }
     return L;
 }
 

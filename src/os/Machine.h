@@ -70,6 +70,9 @@ public:
     void selectSequence (int index);
 
     int padBank = 0;        // A..D
+    int lcdContrast = 10;   // OTHER > Contrast: 0..20
+    // OTHER > INIT: every setting back to its default (sounds, programs and sequences stay)
+    void initAllParameters();
     int lastPadIndex = 0;   // 0..63
     bool fullLevel = false;
     bool sixteenLevels = false;

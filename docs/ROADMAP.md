@@ -39,6 +39,8 @@ Redoslijed prati priručnik originalnog uređaja (poglavlja 3–12).
 - [ ] SAVE .ALL (sve sekvence i pjesme)
 - [x] SONG mode (SHIFT+1): 20 pjesama × 250 koraka, loop, convert u sekvencu
 - [x] MIDI/SYNC (SHIFT+9): MIDI clock, MTC, MMC (ulaz i izlaz), MIDIsw, MIDI Input / Output prozori
+- [x] MISC (SHIFT+2): PUNCH (auto punch in/out), TRANS (transpozicija MIDI traka, FIX), 2ndSEQ
+- [x] OTHER (SHIFT+8): OTHERS (tap averaging, kontrast), INIT, VER.
 
 ## Kasnije
 - [ ] Resample / bit-reduce / time-stretch (offline DSP alati)

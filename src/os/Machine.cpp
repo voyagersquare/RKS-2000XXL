@@ -3,6 +3,7 @@
 #include "DiskScreens.h"
 #include "SongScreens.h"
 #include "MidiSyncScreens.h"
+#include "MiscScreens.h"
 #include "MainScreen.h"
 #include "SampleScreen.h"
 #include "SequencerScreens.h"
@@ -115,6 +116,10 @@ void Machine::openMode (int digit)
                                    "PROGRAM", "MIXER", "OTHER", "MIDI/SYNC" };
     if (digit == 1)
         showScreen (std::make_unique<SongScreen> (*this));
+    else if (digit == 2)
+        showScreen (std::make_unique<MiscScreen> (*this, MiscScreen::Page::punch));
+    else if (digit == 8)
+        showScreen (std::make_unique<OtherScreen> (*this, OtherScreen::Page::others));
     else if (digit == 3)
         showScreen (std::make_unique<LoadScreen> (*this));
     else if (digit == 4)
@@ -171,6 +176,34 @@ void Machine::setNoteVariation (float v01)
         }
     }
     sequencer.nvSlider = v01;
+}
+
+void Machine::initAllParameters()
+{
+    // (caller holds the lock) the settings of the sequencer, MIDI / sync and the panel
+    auto& q = sequencer;
+    Sequencer fresh;   // its constructor holds the defaults
+    q.timingIndex = fresh.timingIndex; q.swing = fresh.swing; q.shiftEarlier = fresh.shiftEarlier; q.shiftAmount = fresh.shiftAmount;
+    q.masterTempo = fresh.masterTempo; q.masterTempoValue = fresh.masterTempoValue;
+    q.count = fresh.count; q.countIn = fresh.countIn;
+    q.autoStepIncrement = fresh.autoStepIncrement; q.durationAsPlayed = fresh.durationAsPlayed; q.durationTcPercent = fresh.durationTcPercent;
+    q.userDefaults = fresh.userDefaults;
+    q.nvNote = 37; q.nvParam = 0; q.nvLow = -120; q.nvHigh = 120; q.nvCtrl = -1; q.nvAfter = false;
+    q.padToInternal = true;
+    q.syncInMode = 0; q.syncInPort = 0; q.syncOutMode = 0; q.syncOutPorts = 0; q.shiftEarlyMs = 0; q.frameRate = 1;
+    q.receiveMmc = false; q.sendMmc = false; q.slaveRecMode = 0;
+    q.receiveCh = -1; q.progChangeToSeq = false; q.sustainToDuration = true; q.midiFilter = false;
+    for (auto& f : q.filterPass) f = true;
+    q.softThru = 1;
+    for (auto& n : q.deviceNames) n.clear();
+    for (int i = 0; i < 4; ++i) { q.midiSwCtrl[(size_t) i] = -1; q.midiSwFunction[(size_t) i] = fresh.midiSwFunction[(size_t) i].load(); }
+    q.autoPunch = false; q.punchMode = 2; q.punchIn = fresh.punchIn; q.punchOut = fresh.punchOut;
+    q.transposeAmount = 0; q.transposeTrack = -1; q.transposeBarFrom = q.transposeBarTo = 0;
+    q.secondSeqOn = false; q.secondSeq = 1;
+    q.tapAveraging = 2;
+    q.defaultSongName = "Song";
+    padBank = 0; fullLevel = false; sixteenLevels = false;
+    lcdContrast = 10;
 }
 
 void Machine::resetAfterLoad()
@@ -472,7 +505,7 @@ void Machine::handleButtonDown (const juce::String& id)
             if (! tapTimes.empty() && now - tapTimes.back() > 2.0)
                 tapTimes.clear();
             tapTimes.push_back (now);
-            if (tapTimes.size() > 4)
+            while ((int) tapTimes.size() > juce::jlimit (2, 4, sequencer.tapAveraging))   // OTHER > Tap averaging
                 tapTimes.erase (tapTimes.begin());
             if (tapTimes.size() >= 2)
                 setTempo (60.0 * (double) (tapTimes.size() - 1) / (tapTimes.back() - tapTimes.front()));

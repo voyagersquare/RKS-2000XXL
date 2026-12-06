@@ -6,6 +6,38 @@
 namespace rks
 {
 
+const juce::StringArray Sequencer::punchModeNames { "PUNCH IN ONLY", "PUNCH OUT ONLY", "PUNCH IN OUT" };
+
+bool Sequencer::punchAllows (int64_t t) const
+{
+    if (! autoPunch)
+        return true;
+    switch (punchMode)
+    {
+        case 0:  return t >= punchIn;
+        case 1:  return t < punchOut;
+        default: return t >= punchIn && t < punchOut;
+    }
+}
+
+void Sequencer::fixTranspose()
+{
+    // (caller holds `lock`) MIDI tracks only: drum tracks keep their notes
+    auto& sq = seq();
+    const int64_t a = (int64_t) transposeBarFrom * sq.ticksPerBar();
+    const int64_t b = (int64_t) (transposeBarTo + 1) * sq.ticksPerBar();
+    for (int ti = 0; ti < 64; ++ti)
+    {
+        auto& tr = sq.tracks[(size_t) ti];
+        if ((transposeTrack >= 0 && ti != transposeTrack) || tr.midiOut <= 0)
+            continue;
+        for (auto& e : tr.events)
+            if (e.tick >= a && e.tick < b)
+                e.note = juce::jlimit (0, 127, e.note + transposeAmount);
+    }
+    transposeAmount = 0;
+}
+
 const juce::StringArray Sequencer::syncModeNames { "OFF", "MIDI CLOCK", "TIME CODE" };
 const juce::StringArray Sequencer::frameRateNames { "24", "25", "30D", "30" };
 const juce::StringArray Sequencer::softThruNames { "OFF", "AS TRACK", "OMNI-A", "OMNI-B", "OMNI-AB" };
@@ -334,6 +366,8 @@ void Sequencer::noteOnOut (int channel, int note, int velocity, Variation v, int
 
 void Sequencer::recordNoteOn (Sequence& sq, int note, int velocity, Variation v)
 {
+    if (! punchAllows (tick.load()))
+        return;                         // outside the auto punch range
     const int64_t len = sq.lengthTicks();
     const int64_t raw = tick.load() + (tickFrac >= 0.5 ? 1 : 0);
     int64_t q = correctTick (raw, timingIndex, swing, shiftTicks());
@@ -414,6 +448,51 @@ void Sequencer::handleLive (const juce::MidiMessage& m, int samplePos, Sequence&
         outBuf.addEvent (m, samplePos);
 }
 
+void Sequencer::playTracks (Sequence& sq, int64_t t, int samplePos, bool second)
+{
+    const auto mode = getRecMode();
+    for (int ti = 0; ti < (int) sq.tracks.size(); ++ti)
+    {
+        auto& tr = sq.tracks[(size_t) ti];
+        if (! tr.used || ! tr.on || tr.events.empty() || (! second && soloTrack >= 0 && ti != soloTrack))
+            continue;
+        auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
+                                    [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
+        for (; it != tr.events.end() && it->tick == t; ++it)
+        {
+            if (! second && it->pass >= pass && ti == currentTrack && mode != RecMode::none)
+                continue; // just recorded in this pass: it was already heard live
+            const int vel = juce::jlimit (1, 127, it->velocity * tr.veloRatio / 100);
+            const int64_t off = t + juce::jmax (1, it->duration < 0 ? 24 : it->duration);
+            Variation v { it->varType, it->tune };
+            if (! second && nvAfter.load() && it->note == nvNote.load())
+            {
+                // AFTER: the slider changes the assigned note of the sequence (and overdub records it)
+                v = sliderVariation();
+                if (mode == RecMode::overdub && ti == currentTrack && countInLeft.load() <= 0)
+                {
+                    it->varType = v.type;
+                    it->tune = v.value;
+                }
+            }
+            // the note-offs of the 2nd sequence are counted on the active sequence's clock
+            const int64_t offAt = second ? tick.load() + (off - t) : off;
+            noteOnOut (tr.drum + 1, it->note, vel, v, samplePos);
+            addOff (offAt, it->note, tr.drum + 1);
+            if (tr.midiOut > 0)
+            {
+                // TRANS: MIDI tracks play transposed
+                const int note = (transposeTrack < 0 || transposeTrack == ti) && ! second
+                                     ? juce::jlimit (0, 127, it->note + transposeAmount) : it->note;
+                const int ch = (tr.midiOut - 1) % 16 + 1, port = tr.midiOut > 16 ? 2 : 1;
+                emit (port, juce::MidiMessage::noteOn (ch, note, (juce::uint8) vel), samplePos);
+                addOff (offAt, note, ch, port);
+                outActivity.fetch_or (uint64_t (1) << (tr.midiOut - 1));
+            }
+        }
+    }
+}
+
 void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
 {
     // note offs that are due
@@ -441,7 +520,7 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
 
     // REC replaces what is already on the track (like a tape recorder);
     // ERASE + pads removes those pads' notes as the sequence passes them.
-    if (mode == RecMode::rec || (mode != RecMode::none && eraseHeld.load()))
+    if ((mode == RecMode::rec || (mode != RecMode::none && eraseHeld.load())) && punchAllows (t))
     {
         auto first = std::lower_bound (cur.events.begin(), cur.events.end(), t,
                                        [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
@@ -461,40 +540,9 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
     }
 
     // playback
-    for (int ti = 0; ti < (int) sq.tracks.size(); ++ti)
-    {
-        auto& tr = sq.tracks[(size_t) ti];
-        if (! tr.used || ! tr.on || tr.events.empty() || (soloTrack >= 0 && ti != soloTrack))
-            continue;
-        auto it = std::lower_bound (tr.events.begin(), tr.events.end(), t,
-                                    [] (const NoteEvent& e, int64_t v) { return e.tick < v; });
-        for (; it != tr.events.end() && it->tick == t; ++it)
-        {
-            if (it->pass >= pass && ti == currentTrack && mode != RecMode::none)
-                continue; // just recorded in this pass: it was already heard live
-            const int vel = juce::jlimit (1, 127, it->velocity * tr.veloRatio / 100);
-            const int64_t off = t + juce::jmax (1, it->duration < 0 ? 24 : it->duration);
-            Variation v { it->varType, it->tune };
-            if (nvAfter.load() && it->note == nvNote.load())
-            {
-                // AFTER: the slider changes the assigned note of the sequence (and overdub records it)
-                v = sliderVariation();
-                if (mode == RecMode::overdub && ti == currentTrack && countInLeft.load() <= 0)
-                {
-                    it->varType = v.type;
-                    it->tune = v.value;
-                }
-            }
-            noteOnOut (tr.drum + 1, it->note, vel, v, samplePos);
-            addOff (off, it->note, tr.drum + 1);
-            if (tr.midiOut > 0)
-            {
-                const int ch = (tr.midiOut - 1) % 16 + 1, port = tr.midiOut > 16 ? 2 : 1;
-                emit (port, juce::MidiMessage::noteOn (ch, it->note, (juce::uint8) vel), samplePos);
-                addOff (off, it->note, ch, port);
-            }
-        }
-    }
+    playTracks (sq, t, samplePos, false);
+    if (secondSeqOn && juce::isPositiveAndBelow (secondSeq, 99) && &sequences[(size_t) secondSeq] != &sq)
+        playTracks (sequences[(size_t) secondSeq], tick2, samplePos, true);
 
     // NOTE REPEAT: held pads retrigger on the Timing grid
     if (noteRepeat.load())
@@ -510,7 +558,7 @@ void Sequencer::onTick (Sequence& sq, int64_t t, int samplePos)
                 const auto v = note == nvNote.load() ? sliderVariation() : Variation {};
                 noteOnOut (cur.drum + 1, note, vel, v, samplePos);
                 addOff (t + grid / 2, note, cur.drum + 1);
-                if (mode != RecMode::none && countInLeft.load() <= 0 && ! eraseHeld.load())
+                if (mode != RecMode::none && countInLeft.load() <= 0 && ! eraseHeld.load() && punchAllows (t))
                 {
                     cur.used = true;
                     NoteEvent e { t, note, vel, grid / 2, pass };
@@ -796,6 +844,8 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
             }
         }
         tick.store (t);
+        if (secondSeqOn && ++tick2 >= sequences[(size_t) juce::jlimit (0, 98, secondSeq)].lengthTicks())
+            tick2 = 0;      // the 2nd sequence loops on its own length
         onTick (*sp, t, i);
         if (clockOut && t % (ppq / 24) == 0)
             emitSync (juce::MidiMessage::midiClock(), i);
@@ -951,6 +1001,7 @@ void Sequencer::process (juce::MidiBuffer& midi, int n, const juce::MidiBuffer* 
             {
                 ++pass;
                 tickFrac = 0.0;
+                tick2 = t % juce::jmax<int64_t> (1, sequences[(size_t) juce::jlimit (0, 98, secondSeq)].lengthTicks());
                 if (countInLeft.load() > 0)
                 {
                     clickPos = 0;

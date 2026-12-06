@@ -58,6 +58,7 @@ private:
     Layout layout;
     juce::Image panelImage, sliderCapImage, lcdImage;
     uint32_t lcdVersion = 0;
+    int lcdContrastShown = -1;
 
     // interaction state
     enum class Drag { none, button, pad, knob, wheel, slider } drag = Drag::none;

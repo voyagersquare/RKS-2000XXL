@@ -33,7 +33,8 @@ public:
     void vline (int x, int y0, int y1);
 
     // Renders the dots into `img` (ARGB, transparent where off) at `dotPx` pixels per dot.
-    juce::Image render (int dotPx) const;
+    // `contrast` 0..1 (OTHER > Contrast; 0.5 = normal)
+    juce::Image render (int dotPx, float contrast = 0.5f) const;
 
     uint32_t getVersion() const noexcept { return version; }
 

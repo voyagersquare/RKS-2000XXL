@@ -204,6 +204,17 @@ Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
   Number of zones (1–16) i DO IT ga dijeli ponovo;
   granice zona se vide kao točkaste crte, `Zone:` bira zonu, St/End je pomiču, PLAY X = ZONE je svira.
 
+- **MISC (SHIFT + 2), v0.9:**
+  - PUNCH [F1]: Auto punch (PUNCH IN ONLY / PUNCH OUT ONLY / PUNCH IN OUT) s vremenima IN i OUT
+    (takt.doba.tick); TurnON [F6]. Dok je uključen, REC / OVERDUB snimaju samo unutar raspona, a MAIN
+    ekran piše „Auto punch function is active!!“ (OFF [F6] ga gasi).
+  - TRANS [F2]: transpozicija MIDI trackova (Tr: 00 = svi, ±12 polutonova) u stvarnom vremenu na MIDI OUT;
+    drum trackovi ostaju. FIX [F6] trajno mijenja note u odabranim taktovima (Bar).
+  - 2ndSEQ [F3]: druga sekvenca svira istovremeno s aktivnom sekvencom ili pjesmom (vrti se u krug
+    po svojoj duljini); TurnON / OFF [F6]; MAIN ekran pokazuje „2nd“.
+- **OTHER (SHIFT + 8), v0.9:** OTHERS [F1]: Tap averaging (2–4 udarca za TAP TEMPO) i Contrast LCD-a (0–20);
+  INIT [F2]: DO IT vraća sve postavke na tvorničke (zvukovi, programi i sekvence ostaju); VER. [F3]: verzija.
+
 Plan sljedećih koraka nalazi se u [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Izgradnja iz koda

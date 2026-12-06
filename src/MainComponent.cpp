@@ -150,6 +150,7 @@ MainComponent::MainComponent()
     settings = std::make_unique<juce::PropertiesFile> (settingsOptions());
     recentProjects.setMaxNumberOfItems (10);
     recentProjects.restoreFromString (settings->getValue ("recentProjects"));
+    machine.lcdContrast = juce::jlimit (0, 20, settings->getIntValue ("lcdContrast", 10));
 
     addAndMakeVisible (panel);
     panel.onContextMenu = [this] (const juce::MouseEvent& e) { showContextMenu (e); };
@@ -234,6 +235,7 @@ void MainComponent::saveSettings()
     settings->setValue ("diskFolder", disk::root().getFullPathName());
     settings->setValue ("midiOutB", midiOutIds[1]);
     settings->setValue ("recentProjects", recentProjects.toString());
+    settings->setValue ("lcdContrast", machine.lcdContrast);
     settings->saveIfNeeded();
 }
 

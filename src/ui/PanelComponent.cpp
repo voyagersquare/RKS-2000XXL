@@ -91,10 +91,11 @@ juce::Point<float> PanelComponent::toPanel (juce::Point<float> p) const
 void PanelComponent::timerCallback()
 {
     const auto& lcd = machine.getLcd();
-    if (lcd.getVersion() != lcdVersion)
+    if (lcd.getVersion() != lcdVersion || machine.lcdContrast != lcdContrastShown)
     {
         lcdVersion = lcd.getVersion();
-        lcdImage = lcd.render (4);
+        lcdContrastShown = machine.lcdContrast;
+        lcdImage = lcd.render (4, machine.lcdContrast / 20.0f);
         const auto sx = (float) getWidth() / layout.width, sy = (float) getHeight() / layout.height;
         repaint (layout.lcdActive.expanded (4).transformedBy (juce::AffineTransform::scale (sx, sy)).getSmallestIntegerContainer());
     }

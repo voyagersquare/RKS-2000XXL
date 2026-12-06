@@ -149,10 +149,28 @@ void MainScreen::draw (LcdScreen& lcd)
     // active TrMUTE / SOLO keys are shown framed instead of filled
     if (muted) { lcd.fillRect (83, 50, 40, 10, false); lcd.rect (83, 50, 40, 10); lcd.text (85, 50, "TrMUTE"); }
     if (solo)  { lcd.fillRect (124, 50, 40, 10, false); lcd.rect (124, 50, 40, 10); lcd.text (132, 50, "SOLO"); }
+    // MISC > PUNCH turned on: the bottom line says so, F6 turns it off
+    if (q.autoPunch)
+    {
+        lcd.fillRect (0, 50, 248, 10, false);
+        lcd.text (8, 50, "Auto punch function is active!!");
+        lcd.rect (206, 50, 40, 10);
+        lcd.text (217, 50, "OFF");
+    }
+    // MISC > 2ndSEQ on: "2nd" next to the sequence
+    if (q.secondSeqOn)
+        lcd.text (140, 0, "2nd", true);
 }
 
 void MainScreen::onFunction (int f)
 {
+    if (machine.sequencer.autoPunch)
+    {
+        if (f == 6)
+            machine.sequencer.autoPunch = false;
+        machine.requestRedraw();
+        return;
+    }
     switch (f)
     {
         case 5: machine.sequencer.currentTrack = juce::jmax (0, machine.sequencer.currentTrack - 1); break;

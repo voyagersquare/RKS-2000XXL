@@ -84,6 +84,15 @@ std::unique_ptr<juce::XmlElement> toXml (Sampler& sampler, const Sequencer& sq,
     }
     set->setAttribute ("padToInternal", sq.padToInternal.load());
     {
+        auto* mi = set->createNewChildElement ("MISC");
+        mi->setAttribute ("autoPunch", sq.autoPunch); mi->setAttribute ("punchMode", sq.punchMode);
+        mi->setAttribute ("punchIn", (double) sq.punchIn); mi->setAttribute ("punchOut", (double) sq.punchOut);
+        mi->setAttribute ("transpose", sq.transposeAmount); mi->setAttribute ("transposeTrack", sq.transposeTrack);
+        mi->setAttribute ("transposeFrom", sq.transposeBarFrom); mi->setAttribute ("transposeTo", sq.transposeBarTo);
+        mi->setAttribute ("secondSeqOn", sq.secondSeqOn); mi->setAttribute ("secondSeq", sq.secondSeq);
+        mi->setAttribute ("tapAveraging", sq.tapAveraging);
+    }
+    {
         auto* ms = set->createNewChildElement ("MIDISYNC");
         ms->setAttribute ("syncIn", sq.syncInMode.load()); ms->setAttribute ("syncInPort", sq.syncInPort.load());
         ms->setAttribute ("syncOut", sq.syncOutMode.load()); ms->setAttribute ("syncOutPorts", sq.syncOutPorts.load());
@@ -548,6 +557,21 @@ juce::Result load (const juce::File& file, Sampler& sampler, Sequencer& sequence
         sequencer.currentTrack = juce::jlimit (0, 63, set->getIntAttribute ("currentTrack", 0));
         sequencer.timingIndex = juce::jlimit (0, Sequencer::timingNames.size() - 1, set->getIntAttribute ("timing", 3));
         sequencer.masterTempo = getBool (*set, "masterTempo", false);
+        if (auto* mi = set->getChildByName ("MISC"))
+        {
+            auto& q = sequencer;
+            q.autoPunch = getBool (*mi, "autoPunch", false);
+            q.punchMode = juce::jlimit (0, 2, mi->getIntAttribute ("punchMode", 2));
+            q.punchIn = juce::jmax<int64_t> (0, (int64_t) mi->getDoubleAttribute ("punchIn", 0));
+            q.punchOut = juce::jmax<int64_t> (q.punchIn, (int64_t) mi->getDoubleAttribute ("punchOut", 1536));
+            q.transposeAmount = juce::jlimit (-12, 12, mi->getIntAttribute ("transpose", 0));
+            q.transposeTrack = juce::jlimit (-1, 63, mi->getIntAttribute ("transposeTrack", -1));
+            q.transposeBarFrom = juce::jmax (0, mi->getIntAttribute ("transposeFrom", 0));
+            q.transposeBarTo = juce::jmax (q.transposeBarFrom, mi->getIntAttribute ("transposeTo", 0));
+            q.secondSeqOn = getBool (*mi, "secondSeqOn", false);
+            q.secondSeq = juce::jlimit (0, 98, mi->getIntAttribute ("secondSeq", 1));
+            q.tapAveraging = juce::jlimit (2, 4, mi->getIntAttribute ("tapAveraging", 2));
+        }
         if (auto* ms = set->getChildByName ("MIDISYNC"))
         {
             auto& q = sequencer;

@@ -90,6 +90,25 @@ public:
     std::array<std::atomic<int>, 4> midiSwCtrl;
     std::array<std::atomic<int>, 4> midiSwFunction;
 
+    // ---- MISC (SHIFT + 2), guarded by `lock`
+    // PUNCH: recording only happens inside the punch range
+    static const juce::StringArray punchModeNames;   // PUNCH IN ONLY, PUNCH OUT ONLY, PUNCH IN OUT
+    bool autoPunch = false;
+    int punchMode = 2;
+    int64_t punchIn = 0, punchOut = 4 * 96 * 4;
+    bool punchAllows (int64_t t) const;
+    // TRANS: real-time transpose of the notes the MIDI tracks send (the drum notes stay); FIX makes it permanent
+    int transposeAmount = 0;        // -12..12 semitones
+    int transposeTrack = -1;        // -1 = all tracks
+    int transposeBarFrom = 0, transposeBarTo = 0;   // FIX: bars (0-based, inclusive)
+    void fixTranspose();            // applies the amount to the notes of the bars, then resets it
+    // 2ndSEQ: a second sequence plays with the active sequence or song
+    bool secondSeqOn = false;
+    int secondSeq = 1;
+
+    // ---- OTHER (SHIFT + 8)
+    int tapAveraging = 2;           // TAP TEMPO: taps averaged (2..4)
+
     // ---- SONG mode (guarded by `lock`)
     static constexpr int numSongs = 20;
     std::array<Song, numSongs> songs;
@@ -170,6 +189,8 @@ private:
     struct PendingOff { int64_t tick; int note; int channel; int port; };
 
     void onTick (Sequence& sq, int64_t t, int samplePos);
+    // the notes of the sequence's tracks at tick t (the active sequence, or the 2nd one)
+    void playTracks (Sequence& sq, int64_t t, int samplePos, bool second);
     void handleLive (const juce::MidiMessage& m, int samplePos, Sequence& sq, bool toTrackOut = true, bool recordOff = true);
     // MIDI IN: channel filter, MIDI filter, soft thru, program change -> sequence, sustain pedal
     void handleExternal (const juce::MidiMessage& m, int samplePos, Sequence& sq);
@@ -209,6 +230,7 @@ private:
     std::vector<PendingOff> offs;       // preallocated, never grows past its capacity
     std::array<int64_t, 128> recStart;  // raw tick of each held, recording note (-1 = none)
 
+    int64_t tick2 = 0;                  // position in the 2nd sequence
     // sync
     int64_t samplesDone = 0;
     bool clockStartPending = false;     // the first MIDI clock after START / CONTINUE is the current tick

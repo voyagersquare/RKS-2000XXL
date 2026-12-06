@@ -414,6 +414,58 @@ int main()
         r.stop();
     }
 
+    // ---- MISC: auto punch, 2nd sequence, transpose
+    {
+        Rig r;
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            r.s.autoPunch = true;
+            r.s.punchMode = 2;
+            r.s.punchIn = 192; r.s.punchOut = 288;   // beats 3 .. 4
+        }
+        r.play (true, RecMode::overdub);
+        const int64_t hits[] = { 2, 98, 194, 291 };
+        r.run (190, [&] (int b, juce::MidiBuffer& m)
+        {
+            for (auto t : hits)
+                if (b == blockForTick (t))
+                {
+                    m.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+                    m.addEvent (juce::MidiMessage::noteOff (1, 36), block - 1);
+                }
+        });
+        auto ev = r.events();
+        CHECK (ev.size() == 1 && ev[0].tick == 192);   // only the note inside the punch range
+        r.stop();
+    }
+    {
+        Rig r;
+        {
+            const juce::SpinLock::ScopedLockType sl (r.s.lock);
+            auto& a = r.s.sequences[0];
+            a.used = true; a.tracks[0].used = true; a.tracks[0].events.push_back ({ 0, 36, 100, 24 });
+            auto& b = r.s.sequences[1];
+            b.used = true; b.bars = 1; b.loop = true; b.tracks[0].used = true; b.tracks[0].events.push_back ({ 96, 40, 100, 24 });
+            r.s.secondSeqOn = true; r.s.secondSeq = 1;
+        }
+        r.play (true, RecMode::none);
+        r.run (210);
+        int n36 = 0, n40 = 0;
+        for (auto& p : r.played) { n36 += p.second == 36 ? 1 : 0; n40 += p.second == 40 ? 1 : 0; }
+        CHECK (n36 == 2 && n40 == 1);   // ~1 bar: the active one twice (loop), the 2nd once at beat 2
+        r.stop();
+
+        // TRANS: MIDI tracks are transposed on MIDI OUT and FIX changes their notes; drum tracks stay
+        const juce::SpinLock::ScopedLockType sl (r.s.lock);
+        auto& a = r.s.sequences[0];
+        a.tracks[1].used = true; a.tracks[1].midiOut = 1; a.tracks[1].events.push_back ({ 0, 60, 100, 24 });
+        r.s.transposeAmount = 5; r.s.transposeTrack = -1; r.s.transposeBarFrom = 0; r.s.transposeBarTo = 0;
+        r.s.fixTranspose();
+        CHECK (a.tracks[1].events[0].note == 65);
+        CHECK (a.tracks[0].events[0].note == 36);
+        CHECK (r.s.transposeAmount == 0);
+    }
+
     std::cout << (failures == 0 ? "All sequencer tests passed\n" : "Some tests FAILED\n");
     return failures == 0 ? 0 : 1;
 }

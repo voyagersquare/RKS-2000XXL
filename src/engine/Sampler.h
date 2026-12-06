@@ -72,6 +72,13 @@ public:
     };
     std::array<DrumSettings, numDrums> drumSettings;
     std::atomic<int> lastVelocity { 127 };            // "Velo:" fields show the last pad hit
+    // counts every note on per drum and note (live pads and sequence playback): the panel
+    // lights a pad when the count of its note changes
+    uint32_t noteHitCount (int drum, int note) const
+    {
+        return juce::isPositiveAndBelow (drum, numDrums) && juce::isPositiveAndBelow (note, 128)
+                   ? noteHits[(size_t) drum][(size_t) note].load (std::memory_order_relaxed) : 0u;
+    }
 
     std::atomic<float> masterVolume { 0.8f };          // MAIN VOLUME knob (stereo outputs)
 
@@ -123,6 +130,7 @@ private:
     SamplePtr previewSample;                  // under soundLock
     std::atomic<bool> previewPending { false }, stopPreviewPending { false }, killAllPending { false };
     std::array<std::atomic<int>, numDrums> drumPrograms;
+    std::array<std::array<std::atomic<uint32_t>, 128>, numDrums> noteHits {};
 
     double rate = 44100.0;
 

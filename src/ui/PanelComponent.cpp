@@ -109,6 +109,63 @@ void PanelComponent::timerCallback()
         lastLeds = leds;
         repaint();
     }
+    updatePadLights();
+}
+
+juce::Rectangle<int> PanelComponent::padBounds (int pad) const
+{
+    const auto sx = (float) getWidth() / layout.width, sy = (float) getHeight() / layout.height;
+    for (const auto& p : layout.pads)
+        if (p.number - 1 == pad)
+            return p.r.expanded (6.0f).transformedBy (juce::AffineTransform::scale (sx, sy)).getSmallestIntegerContainer();
+    return {};
+}
+
+void PanelComponent::updatePadLights()
+{
+    auto& sampler = machine.sampler;
+    int program = -1;
+    {
+        // the pads show the program of the current track's drum
+        const juce::SpinLock::ScopedTryLockType tl (machine.sequencer.lock);
+        if (! tl.isLocked())
+            return;
+        program = sampler.drumProgram (machine.sequencer.track().drum).load();
+    }
+    const int bank = machine.padBank;
+    auto& pgm = sampler.getProgram (program);
+    const bool reset = bank != padLightsBank || program != padLightsProgram;
+    padLightsBank = bank;
+    padLightsProgram = program;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+
+    for (int i = 0; i < 16; ++i)
+    {
+        const int note = pgm.padNote[(size_t) (bank * 16 + i)].load();
+        uint32_t hits = 0;
+        for (int d = 0; d < Sampler::numDrums; ++d)
+            if (sampler.drumProgram (d).load() == program)
+                hits += sampler.noteHitCount (d, note);
+        const bool hit = hits != padHitsSeen[(size_t) i];
+        padHitsSeen[(size_t) i] = hits;
+        if (reset)
+        {
+            if (padFlashStart[(size_t) i] > 0) repaint (padBounds (i));
+            padFlashStart[(size_t) i] = 0;
+            continue;
+        }
+        if (hit)
+        {
+            padFlashStart[(size_t) i] = now;
+            repaint (padBounds (i));
+        }
+        else if (padFlashStart[(size_t) i] > 0)
+        {
+            if (now - padFlashStart[(size_t) i] > padFlashMs)
+                padFlashStart[(size_t) i] = 0;
+            repaint (padBounds (i)); // fading (or the last repaint to dark)
+        }
+    }
 }
 
 // ------------------------------------------------------------------ painting
@@ -136,12 +193,34 @@ void PanelComponent::paint (juce::Graphics& g)
             drawLed (g, *b.led, b.id.startsWith ("BANK_") ? juce::Colour (0xff6dff4a) : juce::Colour (0xffff3a22));
     }
 
+    const double now = juce::Time::getMillisecondCounterHiRes();
     for (const auto& p : layout.pads)
-        if (pressedPads.count (p.number - 1) != 0)
+    {
+        const int i = p.number - 1;
+        const bool held = pressedPads.count (i) != 0;
+        if (held)
         {
             g.setColour (juce::Colours::black.withAlpha (0.28f));
             g.fillRoundedRectangle (p.r.reduced (1.0f), 8.0f);
         }
+        // lit pad: a warm glow while its note plays, fading out
+        float light = 0.0f;
+        if (juce::isPositiveAndBelow (i, 16) && padFlashStart[(size_t) i] > 0)
+            light = (float) juce::jlimit (0.0, 1.0, 1.0 - (now - padFlashStart[(size_t) i]) / padFlashMs);
+        if (held)
+            light = juce::jmax (light, 0.75f);
+        if (light > 0.0f)
+        {
+            const auto col = juce::Colour (0xffff6a1a);
+            const auto r = p.r.reduced (3.0f);
+            juce::ColourGradient glow (col.withAlpha (0.70f * light), r.getCentre(),
+                                       col.withAlpha (0.30f * light), r.getTopLeft(), true);
+            g.setGradientFill (glow);
+            g.fillRoundedRectangle (r, 7.0f);
+            g.setColour (col.brighter (0.4f).withAlpha (0.85f * light));
+            g.drawRoundedRectangle (r, 7.0f, 2.0f);
+        }
+    }
 
     for (const auto& k : layout.knobs)
         drawKnob (g, k, knobValues[k.id]);
@@ -230,8 +309,9 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
     grabKeyboardFocus();
     if (e.mods.isPopupMenu())
     {
-        if (onContextMenu)
-            onContextMenu (e);
+        // only a pad has a right-click action: choose the sound it plays
+        if (const int pad = padAt (toPanel (e)); pad >= 0 && onPadRightClick)
+            onPadRightClick (pad);
         return;
     }
 

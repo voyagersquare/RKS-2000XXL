@@ -63,7 +63,6 @@ private:
     void audioDeviceStopped() override;
 
     bool handleShortcut (const juce::KeyPress&);
-    void showContextMenu (const juce::MouseEvent&);
     void loadSampleToPad (const juce::File&, int padIndex /*0..63*/);
     void chooseSampleForPad (int padIndex);
     void saveSettings();

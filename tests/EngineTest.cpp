@@ -644,8 +644,24 @@ void testRecorder()
 }
 } // namespace
 
+// every note on counts for the pad lights, sound or not (drum = MIDI channel)
+void testPadLights()
+{
+    Sampler s;
+    s.prepare (44100.0, 512);
+    juce::AudioBuffer<float> out (Sampler::maxOutputs, 512);
+    CHECK (s.noteHitCount (1, 40) == 0);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (2, 40, (juce::uint8) 100), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (2, 40, (juce::uint8) 100), 100);
+    s.process (out, midi);
+    CHECK (s.noteHitCount (1, 40) == 2);
+    CHECK (s.noteHitCount (0, 40) == 0);
+}
+
 int main()
 {
+    testPadLights();
     testProject();
     testPrograms();
     testSoundEdit();

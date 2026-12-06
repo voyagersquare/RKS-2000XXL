@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "ui/SamplePicker.h"
 #include "os/DiskScreens.h"
 #include "os/Project.h"
 
@@ -153,7 +154,7 @@ MainComponent::MainComponent()
     machine.lcdContrast = juce::jlimit (0, 20, settings->getIntValue ("lcdContrast", 10));
 
     addAndMakeVisible (panel);
-    panel.onContextMenu = [this] (const juce::MouseEvent& e) { showContextMenu (e); };
+    panel.onPadRightClick = [this] (int pad) { chooseSampleForPad (machine.padBank * 16 + pad); };
     panel.onLoadSampleToPad = [this] (const juce::File& f, int pad) { loadSampleToPad (f, machine.padBank * 16 + pad); };
     panel.onShortcut = [this] (const juce::KeyPress& k) { return handleShortcut (k); };
     machine.onStateChanged = [this] { panel.repaint(); };
@@ -602,17 +603,15 @@ void MainComponent::loadSampleToPad (const juce::File& f, int padIndex)
 void MainComponent::chooseSampleForPad (int padIndex)
 {
     const auto name = juce::String::charToString ((juce::juce_wchar) ('A' + padIndex / 16)) + juce::String (padIndex % 16 + 1).paddedLeft ('0', 2);
-    chooser = std::make_unique<juce::FileChooser> ("Odaberi zvuk za pad " + name,
-                                                   settings->getValue ("lastSoundFolder"), "*.wav;*.aif;*.aiff;*.flac");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this, padIndex] (const juce::FileChooser& fc)
-                          {
-                              const auto f = fc.getResult();
-                              if (! f.existsAsFile())
-                                  return;
-                              settings->setValue ("lastSoundFolder", f.getParentDirectory().getFullPathName());
-                              loadSampleToPad (f, padIndex);
-                          });
+    juce::File folder (settings->getValue ("lastSoundFolder"));
+    if (! folder.isDirectory())
+        folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+    SamplePicker::show ("Odaberi zvuk za pad " + name, sampler, formats, folder,
+                        [this, padIndex] (const juce::File& f)
+                        {
+                            settings->setValue ("lastSoundFolder", f.getParentDirectory().getFullPathName());
+                            loadSampleToPad (f, padIndex);
+                        });
 }
 
 void MainComponent::importSound()
@@ -739,34 +738,6 @@ void MainComponent::showAbout()
             + "\nASIO Technology by Steinberg Media Technologies GmbH."
 #endif
         , "OK", this);
-}
-
-void MainComponent::showContextMenu (const juce::MouseEvent&)
-{
-    juce::PopupMenu padMenu;
-    const char bank = (char) ('A' + machine.padBank);
-    for (int i = 0; i < 16; ++i)
-        padMenu.addItem (1000 + i, "PAD " + juce::String (i + 1) + "  (" + juce::String::charToString (bank)
-                                      + juce::String (i + 1).paddedLeft ('0', 2) + ")");
-
-    juce::PopupMenu m;
-    m.addSubMenu (juce::String::fromUTF8 ("Učitaj zvuk (WAV/AIFF/FLAC) na pad"), padMenu);
-    m.addItem (idSampling, "Sampling - snimanje s PC-a");
-    m.addSeparator();
-    m.addItem (idSave, "Spremi projekt");
-    m.addItem (idOpen, "Otvori projekt...");
-    m.addSeparator();
-    m.addItem (idAudio, "Audio postavke...");
-    m.addItem (idMidi, "MIDI postavke...");
-    m.addItem (idKeys, "Tipkovnica i kontrole...");
-
-    m.showMenuAsync (juce::PopupMenu::Options(), [this] (int r)
-    {
-        if (r >= 1000)
-            chooseSampleForPad (machine.padBank * 16 + (r - 1000));
-        else if (r > 0)
-            menuItemSelected (r, 0);
-    });
 }
 
 } // namespace rks

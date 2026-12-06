@@ -293,6 +293,8 @@ int Sampler::getNumSounds() const
 
 void Sampler::noteOn (int drum, int note, int velocity)
 {
+    if (juce::isPositiveAndBelow (drum, numDrums) && juce::isPositiveAndBelow (note, 128))
+        noteHits[(size_t) drum][(size_t) note].fetch_add (1, std::memory_order_relaxed);
     const int pgmIndex = drumPrograms[(size_t) drum].load();
     if (! juce::isPositiveAndBelow (pgmIndex, (int) programs.size()))
         return;

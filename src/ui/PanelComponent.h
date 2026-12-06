@@ -36,7 +36,8 @@ public:
 
     // Ctrl / Alt key combinations (File menu shortcuts); return true when used
     std::function<bool (const juce::KeyPress&)> onShortcut;
-    std::function<void (const juce::MouseEvent&)> onContextMenu;
+    // right click on a pad (0..15 of the current bank): choose a sound for it
+    std::function<void (int pad)> onPadRightClick;
     // load a sound file onto pad 0..15 of the current bank
     std::function<void (const juce::File&, int pad)> onLoadSampleToPad;
 
@@ -76,6 +77,14 @@ private:
     std::vector<bool> lastLeds;
     bool repeatKeyDown = false, eraseKeyDown = false;
     std::map<int, bool> fnKeysDown;
+
+    // pads light up when their note plays (pads, MIDI in and sequence playback)
+    void updatePadLights();
+    juce::Rectangle<int> padBounds (int pad) const;
+    std::array<uint32_t, 16> padHitsSeen {};
+    std::array<double, 16> padFlashStart {};   // ms, 0 = dark
+    int padLightsBank = -1, padLightsProgram = -1;
+    static constexpr double padFlashMs = 220.0;
 };
 
 } // namespace rks

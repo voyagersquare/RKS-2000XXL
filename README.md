@@ -49,7 +49,9 @@ kliknite *More info* → *Run anyway*.
   6 PROGRAM, 7 MIXER, 8 OTHER, 9 MIDI/SYNC), kao na originalu. Radi i sa Shift + tipka na
   numeričkoj tipkovnici računala: numerička tipkovnica uvijek daje brojeve (i bez NUM LOCK-a),
   a CURSOR su strelice.
-- **Desni klik** na ploču otvara kratki izbornik (zvuk na pad, sampling, spremanje, postavke).
+- **Desni klik na pad** otvara odabir zvuka za taj pad: svaka datoteka se presluša čim je odabrana
+  (ili tipkom Preslušaj / razmaknicom), Enter ili dvoklik je učita na pad. Drugdje desni klik ne radi ništa.
+- **Padovi svijetle** kad se njihova nota okida: udarac po padu, MIDI ulaz i snimljena sekvenca dok svira.
 - **Povucite WAV/AIFF datoteke** mišem na pad da ih dodijelite. Više datoteka popunjava i sljedeće padove.
 - Svaki spojeni MIDI kontroler automatski svira padove (kanal 1, note 35–98).
 

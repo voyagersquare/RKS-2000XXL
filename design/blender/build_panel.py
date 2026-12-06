@@ -86,31 +86,72 @@ def srgb(h):
     return tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
 
 
+def metal_paint(name, rgb, rough=0.34, metal=0.55, coat=0.7, flake_scale=900.0, flake=0.06):
+    """metallic car-paint look: a base colour with fine sparkling flakes and a clear coat"""
+    m = mat(name, rgb, rough=rough, spec=0.5, metal=metal, coat=coat)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    if "Coat Roughness" in b.inputs:
+        b.inputs["Coat Roughness"].default_value = 0.12
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = flake_scale
+    noise.inputs["Detail"].default_value = 1.0
+    nt.links.new(tc.outputs["Object"], noise.inputs["Vector"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = flake
+    bump.inputs["Distance"].default_value = 0.0002
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    # a little colour variation in the flakes
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs[0].default_value = 0.18
+    mix.inputs[6].default_value = (*rgb, 1.0)
+    mix.inputs[7].default_value = (*[min(1.0, c * 1.6 + 0.01) for c in rgb], 1.0)
+    nt.links.new(noise.outputs["Fac"], mix.inputs[0])
+    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    return m
+
+
+BLUE_BODY = srgb("#2e3f96")
 M = {
-    "body": mat("body", srgb("#cfccc3"), rough=0.55, spec=0.35),
-    "bodyFront": mat("bodyFront", srgb("#c9c6be"), rough=0.6, spec=0.3),
-    "panelGray": mat("panelGray", srgb("#7f858d"), rough=0.6, spec=0.3),
-    "labelWhite": mat("labelWhite", srgb("#e9e8e3"), rough=0.6, spec=0.3),
-    "bezel": mat("bezel", srgb("#141516"), rough=0.35, spec=0.6),
-    "lcd": mat("lcd", srgb("#0a1238"), rough=0.15, spec=0.6,
-               emit=(srgb("#0d1a52"), 0.35)),
-    "cream": mat("cream", srgb("#e2d8bd"), rough=0.42, spec=0.45),
-    "blue": mat("blue", srgb("#1d3a6b"), rough=0.38, spec=0.5),
-    "red": mat("red", srgb("#9c1a14"), rough=0.4, spec=0.5),
-    "orange": mat("orange", srgb("#f07a22"), rough=0.4, spec=0.5),
-    "pad": mat("pad", srgb("#6a625e"), rough=0.85, spec=0.2),
-    "knob": mat("knob", srgb("#2a2b2e"), rough=0.45, spec=0.5),
-    "capOrange": mat("capOrange", srgb("#d9744f"), rough=0.35, spec=0.5),
-    "capWhite": mat("capWhite", srgb("#eeeeee"), rough=0.35, spec=0.5),
-    "wheel": mat("wheel", srgb("#16202b"), rough=0.4, spec=0.5),
-    "wheelInner": mat("wheelInner", srgb("#1c2633"), rough=0.3, spec=0.6),
-    "ink": mat("ink", srgb("#2e2e2e"), rough=0.7, spec=0.2),
-    "inkWhite": mat("inkWhite", srgb("#f4f4f4"), rough=0.7, spec=0.2),
-    "slot": mat("slot", srgb("#0b0b0b"), rough=0.8, spec=0.1),
-    "sliderCap": mat("sliderCap", srgb("#d7d9dc"), rough=0.25, spec=0.7, metal=0.3),
-    "ledOff": mat("ledOff", srgb("#5a2a22"), rough=0.2, spec=0.8),
-    "fLabel": mat("fLabel", srgb("#9a9a9a"), rough=0.6, spec=0.2),
-    "floor": mat("floor", srgb("#1b1c1e"), rough=0.8, spec=0.2),
+    # the body: deep blue metallic paint, like the real machine
+    "body": metal_paint("body", BLUE_BODY),
+    "bodyFront": mat("bodyFront", srgb("#2a2b30"), rough=0.45, spec=0.4),
+    # the pad and knob areas: a slightly darker blue plate with a light rim
+    "panelGray": metal_paint("panelNavy", srgb("#25348a"), rough=0.38, metal=0.5, coat=0.5),
+    "labelWhite": metal_paint("panelLight", srgb("#3149a8"), rough=0.36, metal=0.5, coat=0.5),
+    "rim": mat("rim", srgb("#6f86d6"), rough=0.35, spec=0.5, metal=0.3),
+    "bezel": mat("bezel", srgb("#121316"), rough=0.55, spec=0.35),
+    "bezelLip": mat("bezelLip", srgb("#2a2c31"), rough=0.6, spec=0.3),
+    # yellow-green backlit glass (the app draws the dark dots on it)
+    "lcd": mat("lcd", srgb("#7f9a12"), rough=0.5, spec=0.2,
+               emit=(srgb("#a9c62a"), 0.9)),
+    "cream": mat("key", srgb("#e7e8ea"), rough=0.3, spec=0.5, coat=0.35),
+    "shiftKey": mat("shiftKey", srgb("#efe6a2"), rough=0.3, spec=0.5, coat=0.35),
+    "blue": mat("blueKey", srgb("#2c62dc"), rough=0.22, spec=0.6, coat=0.6),
+    "red": mat("redKey", srgb("#de2f57"), rough=0.26, spec=0.55, coat=0.5),
+    "orange": mat("orangeKey", srgb("#f28a26"), rough=0.26, spec=0.55, coat=0.5),
+    "pad": mat("pad", srgb("#c9cacd"), rough=0.72, spec=0.25),
+    "knob": mat("knob", srgb("#1d1e21"), rough=0.4, spec=0.5),
+    "capOrange": mat("capMagenta", srgb("#d2386f"), rough=0.28, spec=0.55, coat=0.5),
+    "capWhite": mat("capWhite", srgb("#e9eaec"), rough=0.28, spec=0.55, coat=0.5),
+    "wheel": mat("wheel", srgb("#151618"), rough=0.4, spec=0.5),
+    "wheelInner": mat("wheelInner", srgb("#1f2024"), rough=0.3, spec=0.6),
+    # printing: white on the blue body, dark blue on the light tags, green accents
+    "ink": mat("ink", srgb("#f1f3f8"), rough=0.6, spec=0.2),
+    "inkDark": mat("inkDark", srgb("#1d2766"), rough=0.6, spec=0.2),
+    "inkWhite": mat("inkWhite", srgb("#f4f4f4"), rough=0.6, spec=0.2),
+    "inkGreen": mat("inkGreen", srgb("#74d67e"), rough=0.6, spec=0.2),
+    "inkYellow": mat("inkYellow", srgb("#d9e04a"), rough=0.5, spec=0.3),
+    "slot": mat("slot", srgb("#0c0d12"), rough=0.8, spec=0.1),
+    "sliderCap": mat("sliderCap", srgb("#eceef0"), rough=0.25, spec=0.6, coat=0.4),
+    "ledOff": mat("ledOff", srgb("#3c1812"), rough=0.2, spec=0.8),
+    "ledOffGreen": mat("ledOffGreen", srgb("#1d3a1a"), rough=0.2, spec=0.8),
+    "fLabel": mat("fLabel", srgb("#dfe3ee"), rough=0.6, spec=0.2),
+    "floor": mat("floor", srgb("#141416"), rough=0.8, spec=0.2),
+    "drive": mat("drive", srgb("#3a3b40"), rough=0.5, spec=0.4),
 }
 
 # ---------------------------------------------------------------- primitives
@@ -173,7 +214,7 @@ FONT_REG = bpy.data.fonts.load(os.path.join(ROOT, "design", "fonts", "Liberation
 FONT_BOLD = bpy.data.fonts.load(os.path.join(ROOT, "design", "fonts", "LiberationSans-Bold.ttf"))
 
 
-LABEL_SCALE = 1.45  # all printed labels, relative to the first version
+LABEL_SCALE = 1.65  # all printed labels, relative to the first version
 
 
 def text(t, x, y, size, z, material=None, align="CENTER", valign="CENTER", bold=True):
@@ -185,7 +226,7 @@ def text(t, x, y, size, z, material=None, align="CENTER", valign="CENTER", bold=
     cu.align_y = valign
     cu.space_line = 0.95
     ob = link(bpy.data.objects.new("txt_" + t[:10], cu))
-    ob.location = P(x, y, max(z, TOP + 1.0) + 0.05)  # always above the printed panels
+    ob.location = P(x, y, max(z, TOP + 3.5) + 0.05)  # always above the printed panels
     ob.data.materials.append(material or M["ink"])
     return ob
 
@@ -216,9 +257,12 @@ floor = rounded_box("floor", -400, -400, W + 400, H + 400, -120, -100, 0, M["flo
 
 # ---------------------------------------------------------------- printed panels
 for i, p in enumerate(L["panels"]):
+    if p["id"] == "shiftBox":
+        continue
     x0, y0, x1, y1 = p["rect"]
-    z = TOP + 0.1 + 0.15 * i  # stack so overlapping prints never z-fight
-    rounded_box("panel_" + p["id"], x0, y0, x1, y1, z, z + 0.1, 0, M[p["color"]])
+    z = TOP + 0.1 + 0.6 * i  # stack so overlapping plates never z-fight
+    rounded_box("rim_" + p["id"], x0 - 2, y0 - 2, x1 + 2, y1 + 2, TOP - 0.5, z + 0.2, 3, M["rim"], seg=2)
+    rounded_box("panel_" + p["id"], x0, y0, x1, y1, TOP - 0.5, z + 0.5, 2, M[p["color"]], seg=2)
 
 for fr in L["frames"]:
     x0, y0, x1, y1 = fr["rect"]
@@ -238,42 +282,46 @@ rounded_box("bezel_base", bx0, by0, bx1, by1, TOP, TOP + 9, 7, M["bezel"], seg=5
 rounded_box("bezel_visor", bx0 + 50, by0 + 6, bx1 - 50, by0 + 46, TOP + 9, TOP + 12, 4, M["bezel"], seg=3)
 # recessed glass well
 rounded_box("lcd_glass", gx0, gy0, gx1, gy1, TOP + 4.5, TOP + 9.5, 2, M["lcd"], seg=2)
+# printed strip above the glass
+rounded_box("visor_strip", gx0, by0 + 30, gx1, by0 + 44, TOP + 12, TOP + 12.3, 1, M["bezelLip"], seg=1)
 
 # ---------------------------------------------------------------- buttons
-BTN_H = 9.0
+BTN_H = 13.0
 for b in L["buttons"]:
     x, y, w, h = b["x"], b["y"], b["w"], b["h"]
-    col = M[b["color"]]
+    col = M["shiftKey"] if b["id"] == "SHIFT" else M[b["color"]]
     if b.get("shape") == "cursor":
-        r = 4
+        r = 5
     else:
-        r = min(w, h) * 0.18
+        r = min(w, h) * 0.26
     # dark recess ring around the key gives the "sunk in the panel" look
     rounded_box("well_" + b["id"], x - w / 2 - 3, y - h / 2 - 3, x + w / 2 + 3, y + h / 2 + 3,
-                TOP - 2, TOP + 0.3, 3, M["slot"], seg=2)
+                TOP - 2, TOP + 0.3, 4, M["slot"], seg=3)
     rounded_box("btn_" + b["id"], x - w / 2, y - h / 2, x + w / 2, y + h / 2,
-                TOP - 1, TOP + BTN_H, r, col, seg=5)
+                TOP - 1, TOP + BTN_H, r, col, seg=8)
     if b.get("led"):
         lx, ly = b["led"]
-        cylinder("led_" + b["id"], lx, ly, 3.6, TOP, TOP + 2.2, M["ledOff"], verts=24, bevel=1.4)
+        led = M["ledOffGreen"] if b["id"].startswith("BANK_") else M["ledOff"]
+        cylinder("ledring_" + b["id"], lx, ly, 4.6, TOP, TOP + 0.8, M["slot"], verts=24)
+        cylinder("led_" + b["id"], lx, ly, 3.4, TOP, TOP + 2.4, led, verts=24, bevel=1.4)
 
     label = b.get("label", "")
     sub = b.get("sub", "")
     bid = b["id"]
     if bid.startswith("F") and len(bid) == 2:
         # grey F-label tag
-        rounded_box("ftag_" + bid, x - 18, 306, x + 18, 324, TOP, TOP + 0.6, 1, M["fLabel"], seg=1)
-        text(bid, x, 315, 7.5, TOP + 0.6, M["inkWhite"])
+        text(bid, x, 315, 7.5, TOP + 0.4, M["ink"])
+        text(bid, x, 266, 6.5, TOP + 9.2, M["inkWhite"], bold=False)  # also printed under the glass
         continue
     if bid.startswith("NUM"):
         text(label, x, y - 23, 9, TOP)
         if sub:
             rounded_box("subtag_" + bid, x - 26, y + 11, x + 26, y + 23, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-            text(sub, x, y + 17, 6, TOP + 0.4, M["ink"])
+            text(sub, x, y + 17, 6, TOP + 0.4, M["inkDark"])
         continue
     if bid.startswith("CURSOR"):
         arrow = {"CURSOR_UP": "^", "CURSOR_DOWN": "v", "CURSOR_LEFT": "<", "CURSOR_RIGHT": ">"}[bid]
-        text(arrow, x, y, 14, TOP + BTN_H, M["ink"])
+        text(arrow, x, y, 14, TOP + BTN_H, M["inkDark"])
         continue
     if bid in ("STEP_LEFT", "STEP_RIGHT", "BAR_LEFT", "BAR_RIGHT"):
         text(label, x, y - 25, 14 if "STEP" in bid else 12, TOP)
@@ -285,7 +333,7 @@ for b in L["buttons"]:
         text(label, x, y - 20, 8, TOP)
         if sub:
             rounded_box("subtag_" + bid, x - 22, y + 12, x + 22, y + 24, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-            text(sub, x, y + 18, 5.2, TOP + 0.4, M["ink"])
+            text(sub, x, y + 18, 5.2, TOP + 0.4, M["inkDark"])
         continue
     if bid.startswith("BANK_"):
         text(label, x, y - 38, 9, TOP + 0.4)
@@ -293,12 +341,12 @@ for b in L["buttons"]:
     if bid == "AFTER":
         text(label, x, y - 38, 9, TOP)
         rounded_box("subtag_AFTER", x - 26, y + 15, x + 26, y + 27, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
-        text(sub, x, y + 21, 5.2, TOP + 0.4)
+        text(sub, x, y + 21, 5.2, TOP + 0.4, M["inkDark"])
         continue
     if bid in ("FULL_LEVEL", "16_LEVELS", "NEXT_SEQ", "TRACK_MUTE"):
         text(label, x, y - 40, 9, TOP + 0.4)
         if sub:
-            text(sub, x, y + 22, 7, TOP + 0.4, M["ink"])
+            text(sub, x, y + 22, 7, TOP + 0.4, M["inkGreen"])
         continue
     if bid in ("REC", "OVERDUB", "PLAY"):
         lx = b["led"][0]
@@ -317,11 +365,11 @@ for ri, y in enumerate(L["pads"]["rows"]):
     for ci, x in enumerate(L["pads"]["cols"]):
         n = pad_no[ri][ci]
         rounded_box("padwell_%d" % n, x - PW / 2 - 4, y - PH / 2 - 4, x + PW / 2 + 4, y + PH / 2 + 4,
-                    TOP - 2, TOP + 0.6, 4, M["slot"], seg=2)
+                    TOP - 2, TOP + 3.6, 5, M["slot"], seg=3)
         rounded_box("pad_%d" % n, x - PW / 2, y - PH / 2, x + PW / 2, y + PH / 2,
-                    TOP - 1, TOP + 11, 8, M["pad"], seg=6)
+                    TOP - 1, TOP + 13, 9, M["pad"], seg=8)
         text("PAD %d" % n, x - PW / 2 + 1, y - PH / 2 - 11, 8, TOP + 0.4, M["inkWhite"], align="LEFT")
-        text(L["padLetters"][n - 1], x + PW / 2 - 1, y - PH / 2 - 11, 8, TOP + 0.4, M["inkWhite"], align="RIGHT")
+        text(L["padLetters"][n - 1], x + PW / 2 - 1, y - PH / 2 - 11, 8, TOP + 0.4, M["inkGreen"], align="RIGHT")
 
 # ---------------------------------------------------------------- knobs (no pointer: drawn by the app)
 for k in L["knobs"]:
@@ -372,8 +420,20 @@ grip = rounded_box("slider_grip", sl["x"] - cw / 2 + 4, -1.2, sl["x"] + cw / 2 -
 for t in L["texts"]:
     text(t["t"], t["x"], t["y"], t["s"], TOP + 0.4)
 
-text(L["productName"], 1400, 1010, 12, TOP, M["ink"], align="RIGHT")
-text("MIDI PRODUCTION CENTER EMULATOR", 1400, 1030, 5.5, TOP, M["ink"], align="RIGHT")
+# brand block, top right
+text(L["productName"], 1432, 78, 34, TOP + 0.4, M["ink"], align="RIGHT")
+rounded_box("brand_bar", 1010, 108, 1432, 111, TOP, TOP + 0.4, 0, M["inkYellow"])
+text("SAMPLER  /  MIDI SEQUENCER", 1432, 126, 9, TOP + 0.4, M["inkYellow"], align="RIGHT")
+# small print on the visor strip above the glass
+text(L["productName"] + "   16-BIT SAMPLER  /  MIDI SEQUENCER", gx0 + 8, by0 + 37, 5.5, TOP + 12.4,
+     M["inkWhite"], align="LEFT", bold=False)
+
+# a floppy disk drive in the front edge, lower left
+DY = BOTTOM_Y + 12
+rounded_box("drive_face", 70, DY, 380, DY + 30, -10, 9, 3, M["drive"], seg=2)
+rounded_box("drive_slot", 95, DY + 9, 330, DY + 15, 8.5, 9.5, 1, M["slot"], seg=1)
+rounded_box("drive_eject", 340, DY + 17, 365, DY + 25, 8.5, 11, 2, M["bezelLip"], seg=2)
+cylinder("drive_led", 350, DY + 8, 2.2, 8.5, 10, M["ledOffGreen"], verts=16)
 
 # ---------------------------------------------------------------- camera, light, render settings
 cam_data = bpy.data.cameras.new("cam")
@@ -387,18 +447,39 @@ cam.location = P(W / 2, H / 2, 2000)
 scene.camera = cam
 
 sun_data = bpy.data.lights.new("sun", "SUN")
-sun_data.energy = 3.4
-sun_data.angle = math.radians(3.0)
+sun_data.energy = 2.2
+sun_data.angle = math.radians(7.0)  # softer shadow edges
 sun = bpy.data.objects.new("sun", sun_data)
 scene.collection.objects.link(sun)
 # light from the upper-left, fairly low so keys cast visible shadows down-right
-sun.rotation_euler = (math.radians(50), 0, math.radians(-38))
+sun.rotation_euler = (math.radians(48), 0, math.radians(-38))
 
+# a big soft light above the upper left: the broad sheen across the metallic paint
+area_data = bpy.data.lights.new("sheen", "AREA")
+area_data.shape = "RECTANGLE"
+area_data.size = W * U * 0.9
+area_data.size_y = H * U * 0.7
+area_data.energy = 9.0
+area = bpy.data.objects.new("sheen", area_data)
+scene.collection.objects.link(area)
+area.location = P(W * 0.1, -H * 0.1, 1400)
+area.rotation_euler = (math.radians(-12), math.radians(-10), 0)
 
 world = bpy.data.worlds.new("world")
 world.use_nodes = True
-world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.55, 0.56, 0.6, 1)
-world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.35
+wn = world.node_tree.nodes
+bg = wn["Background"]
+# sky: brighter straight above (what the metal reflects to the camera), darker towards the horizon
+grad = wn.new("ShaderNodeTexGradient")
+grad.gradient_type = "SPHERICAL"
+tc = wn.new("ShaderNodeTexCoord")
+ramp = wn.new("ShaderNodeValToRGB")
+ramp.color_ramp.elements[0].color = (0.10, 0.11, 0.14, 1)
+ramp.color_ramp.elements[1].color = (0.85, 0.87, 0.92, 1)
+world.node_tree.links.new(tc.outputs["Generated"], grad.inputs["Vector"])
+world.node_tree.links.new(grad.outputs["Fac"], ramp.inputs["Fac"])
+world.node_tree.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+bg.inputs["Strength"].default_value = 0.16
 scene.world = world
 
 scene.view_settings.exposure = 0.85

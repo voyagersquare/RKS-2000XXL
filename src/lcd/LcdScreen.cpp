@@ -95,9 +95,9 @@ juce::Image LcdScreen::render (int dotPx, float contrast) const
     juce::Image img (juce::Image::ARGB, width * dotPx, height * dotPx, true);
     juce::Graphics g (img);
     contrast = juce::jlimit (0.0f, 1.0f, contrast);
-    // very light blue, almost white dots; less contrast = dimmer dots and stronger "ghost" dots
-    const auto on = juce::Colour (0xff7d93b8).interpolatedWith (juce::Colour (0xfff4f9ff), 0.25f + 0.75f * contrast);
-    const auto off = juce::Colour (0xc8dcff).withAlpha (0.02f + 0.16f * (1.0f - contrast));
+    // dark dots on the yellow-green backlight; less contrast = paler dots and stronger "ghost" dots
+    const auto on = juce::Colour (0xff1b2309).interpolatedWith (juce::Colour (0xff7d8f35), 0.65f * (1.0f - contrast));
+    const auto off = juce::Colour (0x1b2309).withAlpha (0.03f + 0.10f * (1.0f - contrast));
     const float gap = juce::jmax (0.5f, dotPx * 0.12f);
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)

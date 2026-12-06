@@ -95,6 +95,18 @@ Track s kanalom svira i unutarnji sampler i šalje note na MIDI OUT A ili B (van
 Za ulaz mikrofona/linije Windows mora dopustiti programima pristup mikrofonu
 (Postavke → Privatnost → Mikrofon → *Dopusti aplikacijama za stolna računala*).
 
+## Instalacija
+
+Svaki build na GitHubu daje dvije datoteke:
+- **RKS-2000XXL-Setup-x.y.z** - instalacijski program (preporučeno). Instalira u Program Files
+  (ili samo za trenutnog korisnika, bez administratorskih ovlasti), napravi prečac u izborniku
+  Start i po želji na radnoj površini, poveže projekte `.rksp` s programom (dvoklik otvara
+  projekt) i doda program u Postavke → Aplikacije, odakle se može ukloniti.
+- **RKS-2000XXL-windows-x64** - sam program (.exe) bez instalacije.
+
+Potpisivanje programa (da Windows ne javlja "Nepoznati izdavač") opisano je u
+[docs/POTPISIVANJE.md](docs/POTPISIVANJE.md).
+
 ## Snimanje sekvenci
 
 1. Na glavnom ekranu odaberite **Bars:** (duljinu sekvence) i po želji **Count: ON** (metronom i jedan takt odbrojavanja).

@@ -7,3 +7,5 @@ out/
 __pycache__/
 # reference material that is not ours to redistribute (e.g. the original manual)
 reference/private/
+dist/
+installer-output/

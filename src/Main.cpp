@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "os/Project.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -108,6 +109,25 @@ public:
 
     void requestQuit() { mainComponent->quitRequested(); }
 
+    // a project given on the command line (double-click on a .rksp file)
+    void openFromCommandLine (const juce::String& commandLine)
+    {
+        for (auto arg : juce::StringArray::fromTokens (commandLine, true))
+        {
+            arg = arg.unquoted().trim();
+            if (arg.isEmpty())
+                continue;
+            const juce::File f (juce::File::isAbsolutePath (arg) ? juce::File (arg)
+                                                                 : juce::File::getCurrentWorkingDirectory().getChildFile (arg));
+            if (f.existsAsFile() && f.hasFileExtension (project::extension))
+            {
+                mainComponent->openProjectFile (f);
+                toFront (true);
+                return;
+            }
+        }
+    }
+
 private:
     static constexpr int menuBarHeight = 24;
     MainComponent* mainComponent = nullptr;
@@ -124,7 +144,17 @@ public:
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
-    void initialise (const juce::String&) override { window = std::make_unique<MainWindow> (getApplicationName()); }
+    void initialise (const juce::String& commandLine) override
+    {
+        window = std::make_unique<MainWindow> (getApplicationName());
+        window->openFromCommandLine (commandLine);
+    }
+    // only one RKS-2000XXL runs: a project opened while it runs goes to it
+    void anotherInstanceStarted (const juce::String& commandLine) override
+    {
+        if (window != nullptr)
+            window->openFromCommandLine (commandLine);
+    }
     void shutdown() override { window = nullptr; }
     void systemRequestedQuit() override
     {

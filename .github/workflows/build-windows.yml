@@ -8,6 +8,9 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # code signing (SSL.com eSigner) runs only when the certificate's secrets are set in the repository
+      SIGNING: ${{ secrets.ES_USERNAME != '' && secrets.CREDENTIAL_ID != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +46,15 @@ jobs:
       - name: Run engine tests (projects, sampling)
         run: build/RKSEngineTests_artefacts/Release/RKSEngineTests.exe
 
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(RKS2000XXL VERSION ([0-9.]+)'
+          $v = $m.Matches[0].Groups[1].Value
+          Write-Host "Version $v"
+          "version=$v" >> $env:GITHUB_OUTPUT
+
       - name: Package
         shell: pwsh
         run: |
@@ -50,7 +62,52 @@ jobs:
           Copy-Item "build/RKS2000XXL_artefacts/Release/RKS-2000XXL.exe" dist/
           Copy-Item README.md dist/
 
-      - name: Upload
+      - name: Sign the program
+        if: env.SIGNING == 'true'
+        uses: sslcom/esigner-codesign@develop
+        with:
+          command: sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          file_path: ${{ github.workspace }}\dist\RKS-2000XXL.exe
+          override: true
+          malware_block: false
+          environment_name: PROD
+
+      - name: Build the installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DSourceDir=..\dist" installer\RKS-2000XXL.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem installer-output
+
+      - name: Sign the installer
+        if: env.SIGNING == 'true'
+        uses: sslcom/esigner-codesign@develop
+        with:
+          command: sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          file_path: ${{ github.workspace }}\installer-output\RKS-2000XXL-Setup-${{ steps.ver.outputs.version }}.exe
+          override: true
+          malware_block: false
+          environment_name: PROD
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: RKS-2000XXL-Setup-${{ steps.ver.outputs.version }}
+          path: installer-output/
+
+      - name: Upload (program without installer)
         uses: actions/upload-artifact@v4
         with:
           name: RKS-2000XXL-windows-x64

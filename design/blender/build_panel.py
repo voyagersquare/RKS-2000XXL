@@ -86,42 +86,228 @@ def srgb(h):
     return tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
 
 
-def metal_paint(name, rgb, rough=0.34, metal=0.55, coat=0.7, flake_scale=900.0, flake=0.06):
-    """metallic car-paint look: a base colour with fine sparkling flakes and a clear coat"""
-    m = mat(name, rgb, rough=rough, spec=0.5, metal=metal, coat=coat)
-    nt = m.node_tree
-    b = nt.nodes["Principled BSDF"]
-    if "Coat Roughness" in b.inputs:
-        b.inputs["Coat Roughness"].default_value = 0.12
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = flake_scale
-    noise.inputs["Detail"].default_value = 1.0
-    nt.links.new(tc.outputs["Object"], noise.inputs["Vector"])
-    bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = flake
-    bump.inputs["Distance"].default_value = 0.0002
-    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
-    # a little colour variation in the flakes
-    mix = nt.nodes.new("ShaderNodeMix")
-    mix.data_type = "RGBA"
-    mix.inputs[0].default_value = 0.18
-    mix.inputs[6].default_value = (*rgb, 1.0)
-    mix.inputs[7].default_value = (*[min(1.0, c * 1.6 + 0.01) for c in rgb], 1.0)
-    nt.links.new(noise.outputs["Fac"], mix.inputs[0])
-    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+class NodeKit:
+    """small helpers for building shader node trees"""
+
+    def __init__(self, m):
+        self.nt = m.node_tree
+        self.n = self.nt.nodes
+        self.ln = self.nt.links
+
+    def node(self, kind, **inputs):
+        nd = self.n.new(kind)
+        for k, v in inputs.items():
+            nd.inputs[k].default_value = v
+        return nd
+
+    def link(self, a, b):
+        self.ln.new(a, b)
+
+    def math(self, op, a, b=None, clamp=False):
+        nd = self.n.new("ShaderNodeMath")
+        nd.operation = op
+        nd.use_clamp = clamp
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                nd.inputs[i].default_value = v
+            else:
+                self.ln.new(v, nd.inputs[i])
+        return nd.outputs[0]
+
+    def ramp(self, fac, stops):
+        """stops: [(position, value 0..1)] -> greyscale ramp output"""
+        r = self.n.new("ShaderNodeValToRGB")
+        els = r.color_ramp.elements
+        while len(els) < len(stops):
+            els.new(0.5)
+        for e, (pos, v) in zip(els, stops):
+            e.position = pos
+            e.color = (v, v, v, 1)
+        self.ln.new(fac, r.inputs["Fac"])
+        return r.outputs["Color"]
+
+    def noise(self, vec, scale, detail=2.0, rough=0.5, loc=(0, 0, 0), rot=(0, 0, 0), stretch=(1, 1, 1)):
+        mp = self.n.new("ShaderNodeMapping")
+        mp.inputs["Location"].default_value = loc
+        mp.inputs["Rotation"].default_value = rot
+        mp.inputs["Scale"].default_value = stretch
+        self.ln.new(vec, mp.inputs["Vector"])
+        nz = self.n.new("ShaderNodeTexNoise")
+        nz.inputs["Scale"].default_value = scale
+        nz.inputs["Detail"].default_value = detail
+        nz.inputs["Roughness"].default_value = rough
+        self.ln.new(mp.outputs["Vector"], nz.inputs["Vector"])
+        return nz.outputs["Fac"]
+
+
+def worn_metal_paint(name, rgb, rough=0.34, metal=0.55, coat=0.6, edge_box=None, edge_px=0.0,
+                     scratches=1.0, chips=1.0):
+    """Blue metallic paint over brushed aluminium, scratched and worn.
+
+    edge_box (x0, y0, x1, y1 reference px, the object's own extent): the paint is worn
+    through to the metal within about edge_px of that box's edges (irregular, chipped).
+    """
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    k = NodeKit(m)
+    paint = k.n["Principled BSDF"]
+    out = k.n["Material Output"]
+    paint.inputs["Roughness"].default_value = rough
+    paint.inputs["Metallic"].default_value = metal
+    if "Coat Weight" in paint.inputs:
+        paint.inputs["Coat Weight"].default_value = coat
+        paint.inputs["Coat Roughness"].default_value = 0.14
+    bare = k.node("ShaderNodeBsdfPrincipled")
+    bare.inputs["Metallic"].default_value = 1.0
+    bare.inputs["Roughness"].default_value = 0.42
+    bare_col = k.n.new("ShaderNodeMix")
+    bare_col.data_type = "RGBA"
+    bare_col.inputs[6].default_value = (*srgb("#b4b8c0"), 1.0)
+    bare_col.inputs[7].default_value = (*srgb("#5d6068"), 1.0)
+    k.ln.new(bare_col.outputs[2], bare.inputs["Base Color"])
+
+    obj = k.n.new("ShaderNodeTexCoord").outputs["Object"]  # metres; 1 px = 1 mm
+
+    # brushed: very fine streaks along x (stretched noise), in colour and in the surface
+    brushed = k.noise(obj, 1.0, detail=3.0, rough=0.6, stretch=(45.0, 2600.0, 45.0))
+    brushed2 = k.noise(obj, 1.0, detail=2.0, rough=0.5, stretch=(90.0, 6000.0, 90.0), loc=(3.1, 0.7, 0))
+    streak = k.math("MULTIPLY_ADD", brushed, 0.6)
+    k.ln.new(brushed2, streak.node.inputs[2])
+    mixc = k.n.new("ShaderNodeMix")
+    mixc.data_type = "RGBA"
+    k.ln.new(k.ramp(streak, [(0.25, 0.0), (1.1, 1.0)]), mixc.inputs[0])
+    mixc.inputs[6].default_value = (*[c * 0.9 for c in rgb], 1.0)
+    mixc.inputs[7].default_value = (*[min(1.0, c * 1.12 + 0.004) for c in rgb], 1.0)
+
+    # grime: a soft cloudy darkening
+    grime = k.noise(obj, 9.0, detail=6.0, rough=0.6, loc=(7.3, 1.1, 0))
+    grime_m = k.ramp(grime, [(0.45, 0.0), (0.75, 1.0)])
+    bare_dirt = k.ramp(k.noise(obj, 40.0, detail=8.0, rough=0.7, loc=(2.2, 4.4, 0)), [(0.4, 0.0), (0.8, 0.85)])
+    k.ln.new(k.math("MAXIMUM", bare_dirt, k.math("MULTIPLY", streak, 0.35)), bare_col.inputs[0])
+    k.ln.new(k.math("ADD", 0.48, k.math("MULTIPLY", bare_dirt, 0.3)), bare.inputs["Roughness"])
+    dirty = k.n.new("ShaderNodeMix")
+    dirty.data_type = "RGBA"
+    dirty.blend_type = "MULTIPLY"
+    k.ln.new(k.math("MULTIPLY", grime_m, 0.35), dirty.inputs[0])
+    k.ln.new(mixc.outputs[2], dirty.inputs[6])
+    dirty.inputs[7].default_value = (0.35, 0.36, 0.42, 1.0)
+    k.ln.new(dirty.outputs[2], paint.inputs["Base Color"])
+    # grime and streaks also change the gloss
+    k.ln.new(k.math("ADD", k.math("MULTIPLY", grime_m, 0.25), rough), paint.inputs["Roughness"])
+
+    # scratches: contour lines of stretched noise (long thin wiggly lines), only in places
+    wear = None
+    if scratches > 0:
+        for i, (ang, sc) in enumerate(((0.35, 40.0), (-0.6, 52.0), (1.25, 36.0))):
+            nz = k.noise(obj, 1.0, detail=1.5, rough=0.4, rot=(0, 0, ang), stretch=(2.0, sc, 2.0),
+                         loc=(i * 1.7, i * 2.3, 0))
+            line = k.ramp(k.math("ABSOLUTE", k.math("SUBTRACT", nz, 0.5)), [(0.0, 1.0), (0.009, 0.0)])
+            where = k.ramp(k.noise(obj, 3.0 + i, detail=2.0, loc=(i * 4.1, 0.3, 0)), [(0.58, 0.0), (0.7, 1.0)])
+            sc_m = k.math("MULTIPLY", line, where)
+            wear = sc_m if wear is None else k.math("MAXIMUM", wear, sc_m)
+        wear = k.math("MULTIPLY", wear, 0.7 * scratches)
+
+    # chips: small worn spots here and there
+    if chips > 0:
+        ch = k.ramp(k.noise(obj, 55.0, detail=8.0, rough=0.65, loc=(11.0, 5.0, 0)), [(0.70, 0.0), (0.74, 1.0)])
+        dens = k.ramp(k.noise(obj, 2.5, detail=1.0, loc=(2.0, 9.0, 0)), [(0.5, 0.0), (0.7, 1.0)])
+        ch = k.math("MULTIPLY", k.math("MULTIPLY", ch, dens), chips)
+        wear = ch if wear is None else k.math("MAXIMUM", wear, ch)
+
+    # worn edges: the paint is rubbed off near the outline, irregularly
+    if edge_box is not None:
+        x0, y0, x1, y1 = edge_box
+        sep = k.n.new("ShaderNodeSeparateXYZ")
+        k.ln.new(obj, sep.inputs[0])
+        px = k.math("MULTIPLY", sep.outputs["X"], 1000.0)
+        py = k.math("MULTIPLY", sep.outputs["Y"], -1000.0)
+        dx = k.math("MINIMUM", k.math("SUBTRACT", px, x0), k.math("SUBTRACT", x1, px))
+        dy = k.math("MINIMUM", k.math("SUBTRACT", py, y0), k.math("SUBTRACT", y1, py))
+        d = k.math("MINIMUM", dx, dy)
+        rag = k.noise(obj, 22.0, detail=8.0, rough=0.7, loc=(5.0, 3.0, 0))
+        rag2 = k.noise(obj, 4.0, detail=3.0, loc=(1.0, 8.0, 0))
+        # distance pushed in and out by the noise: ragged, uneven wear
+        dd = k.math("SUBTRACT", d, k.math("ADD", k.math("MULTIPLY", rag, edge_px * 0.9),
+                                            k.math("MULTIPLY", rag2, edge_px * 1.2)))
+        dn = k.math("DIVIDE", dd, edge_px * 4.0)
+        edge = k.ramp(dn, [(0.0, 1.0), (0.05, 0.0)])
+        wear = edge if wear is None else k.math("MAXIMUM", wear, edge)
+        # a dark dirty band just inside the worn edge
+        band = k.ramp(dn, [(0.03, 1.0), (0.22, 0.0)])
+        k.ln.new(k.math("ADD", k.math("MULTIPLY", band, 0.35), k.math("MULTIPLY", grime_m, 0.35)), dirty.inputs[0])
+
+    # surface: brushed streaks + a step at the edge of the paint
+    bump = k.node("ShaderNodeBump", Strength=0.12, Distance=0.00004)
+    k.ln.new(streak, bump.inputs["Height"])
+    if wear is not None:
+        bump2 = k.node("ShaderNodeBump", Strength=0.35, Distance=0.0002)
+        k.ln.new(k.math("MULTIPLY", wear, -1.0), bump2.inputs["Height"])
+        k.ln.new(bump.outputs["Normal"], bump2.inputs["Normal"])
+        k.ln.new(bump2.outputs["Normal"], paint.inputs["Normal"])
+        k.ln.new(bump.outputs["Normal"], bare.inputs["Normal"])
+        mix = k.n.new("ShaderNodeMixShader")
+        k.ln.new(k.math("MINIMUM", wear, 1.0), mix.inputs[0])
+        k.ln.new(paint.outputs[0], mix.inputs[1])
+        k.ln.new(bare.outputs[0], mix.inputs[2])
+        k.ln.new(mix.outputs[0], out.inputs["Surface"])
+    else:
+        k.ln.new(bump.outputs["Normal"], paint.inputs["Normal"])
+    return m
+
+
+def worn_rubber(name, rgb):
+    """pads: light grey rubber, polished where the fingers hit, dirty towards the edges"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    k = NodeKit(m)
+    b = k.n["Principled BSDF"]
+    gen = k.n.new("ShaderNodeTexCoord").outputs["Generated"]
+    obj = k.n.new("ShaderNodeTexCoord").outputs["Object"]
+    rnd = k.n.new("ShaderNodeObjectInfo").outputs["Random"]
+    sep = k.n.new("ShaderNodeSeparateXYZ")
+    k.ln.new(gen, sep.inputs[0])
+    cx = k.math("SUBTRACT", sep.outputs["X"], k.math("ADD", 0.47, k.math("MULTIPLY", rnd, 0.08)))
+    cy = k.math("SUBTRACT", sep.outputs["Y"], k.math("ADD", 0.45, k.math("MULTIPLY", rnd, 0.1)))
+    r = k.math("SQRT", k.math("ADD", k.math("MULTIPLY", cx, cx), k.math("MULTIPLY", cy, cy)))
+    blot = k.noise(obj, 30.0, detail=5.0, rough=0.6)
+    r2 = k.math("ADD", r, k.math("MULTIPLY", blot, 0.18))
+    polish = k.ramp(r2, [(0.15, 1.0), (0.45, 0.0)])         # 1 in the hit area
+    edge = k.ramp(r2, [(0.36, 0.0), (0.66, 1.0)])           # 1 near the edges (dirt)
+    speck = k.ramp(k.noise(obj, 260.0, detail=3.0), [(0.58, 0.0), (0.68, 1.0)])
+    smudge = k.ramp(k.noise(obj, 45.0, detail=6.0, rough=0.7, loc=(3.0, 1.0, 0)), [(0.5, 0.0), (0.75, 1.0)])
+    col = k.n.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    k.ln.new(k.math("MULTIPLY", polish, k.math("ADD", 0.5, k.math("MULTIPLY", rnd, 0.5))), col.inputs[0])
+    col.inputs[6].default_value = (*rgb, 1.0)
+    col.inputs[7].default_value = (*[min(1.0, c * 1.18) for c in rgb], 1.0)
+    dirt = k.n.new("ShaderNodeMix")
+    dirt.data_type = "RGBA"
+    k.ln.new(k.math("MINIMUM", k.math("ADD", k.math("ADD", k.math("MULTIPLY", edge, 0.8),
+                                                        k.math("MULTIPLY", speck, 0.28)),
+                                             k.math("MULTIPLY", smudge, 0.35)), 1.0),
+             dirt.inputs[0])
+    k.ln.new(col.outputs[2], dirt.inputs[6])
+    dirt.inputs[7].default_value = (rgb[0] * 0.48, rgb[1] * 0.45, rgb[2] * 0.40, 1.0)  # old, slightly yellowed grime
+    k.ln.new(dirt.outputs[2], b.inputs["Base Color"])
+    # rubber is matte; the polished centre is a bit glossier
+    k.ln.new(k.math("SUBTRACT", 0.8, k.math("MULTIPLY", polish, 0.38)), b.inputs["Roughness"])
+    bump = k.node("ShaderNodeBump", Strength=0.25, Distance=0.0003)
+    k.ln.new(k.noise(obj, 180.0, detail=4.0), bump.inputs["Height"])
+    k.ln.new(bump.outputs["Normal"], b.inputs["Normal"])
     return m
 
 
 BLUE_BODY = srgb("#2e3f96")
 M = {
     # the body: deep blue metallic paint, like the real machine
-    "body": metal_paint("body", BLUE_BODY),
+    "body": worn_metal_paint("body", BLUE_BODY, edge_box=(-10, -10, W + 10, L["body"]["topPanelBottom"]),
+                             edge_px=24.0),
     "bodyFront": mat("bodyFront", srgb("#2a2b30"), rough=0.45, spec=0.4),
     # the pad and knob areas: a slightly darker blue plate with a light rim
-    "panelGray": metal_paint("panelNavy", srgb("#25348a"), rough=0.38, metal=0.5, coat=0.5),
-    "labelWhite": metal_paint("panelLight", srgb("#3149a8"), rough=0.36, metal=0.5, coat=0.5),
+    "panelGray": worn_metal_paint("panelNavy", srgb("#25348a"), rough=0.38, metal=0.5, coat=0.5, chips=0.6),
+    "labelWhite": worn_metal_paint("panelLight", srgb("#3149a8"), rough=0.36, metal=0.5, coat=0.5, chips=0.4),
     "rim": mat("rim", srgb("#6f86d6"), rough=0.35, spec=0.5, metal=0.3),
     "bezel": mat("bezel", srgb("#121316"), rough=0.55, spec=0.35),
     "bezelLip": mat("bezelLip", srgb("#2a2c31"), rough=0.6, spec=0.3),
@@ -133,7 +319,7 @@ M = {
     "blue": mat("blueKey", srgb("#2c62dc"), rough=0.22, spec=0.6, coat=0.6),
     "red": mat("redKey", srgb("#de2f57"), rough=0.26, spec=0.55, coat=0.5),
     "orange": mat("orangeKey", srgb("#f28a26"), rough=0.26, spec=0.55, coat=0.5),
-    "pad": mat("pad", srgb("#c9cacd"), rough=0.72, spec=0.25),
+    "pad": worn_rubber("pad", srgb("#c4c5c8")),
     "knob": mat("knob", srgb("#1d1e21"), rough=0.4, spec=0.5),
     "capOrange": mat("capMagenta", srgb("#d2386f"), rough=0.28, spec=0.55, coat=0.5),
     "capWhite": mat("capWhite", srgb("#e9eaec"), rough=0.28, spec=0.55, coat=0.5),
@@ -226,7 +412,8 @@ def text(t, x, y, size, z, material=None, align="CENTER", valign="CENTER", bold=
     cu.align_y = valign
     cu.space_line = 0.95
     ob = link(bpy.data.objects.new("txt_" + t[:10], cu))
-    ob.location = P(x, y, max(z, TOP + 3.5) + 0.05)  # always above the printed panels
+    ob.location = P(x, y, max(z, TOP + 0.9) + 0.05)  # just above the printed panels
+    ob.visible_shadow = False  # printing: no shadow of its own
     ob.data.materials.append(material or M["ink"])
     return ob
 
@@ -260,19 +447,19 @@ for i, p in enumerate(L["panels"]):
     if p["id"] == "shiftBox":
         continue
     x0, y0, x1, y1 = p["rect"]
-    z = TOP + 0.1 + 0.6 * i  # stack so overlapping plates never z-fight
-    rounded_box("rim_" + p["id"], x0 - 2, y0 - 2, x1 + 2, y1 + 2, TOP - 0.5, z + 0.2, 3, M["rim"], seg=2)
-    rounded_box("panel_" + p["id"], x0, y0, x1, y1, TOP - 0.5, z + 0.5, 2, M[p["color"]], seg=2)
+    z = TOP + 0.05 + 0.12 * i  # stack so overlapping plates never z-fight (all under the printing)
+    rounded_box("rim_" + p["id"], x0 - 2, y0 - 2, x1 + 2, y1 + 2, TOP - 0.5, z + 0.05, 1.5, M["rim"], seg=2)
+    rounded_box("panel_" + p["id"], x0, y0, x1, y1, TOP - 0.5, z + 0.1, 1, M[p["color"]], seg=2)
 
 for fr in L["frames"]:
     x0, y0, x1, y1 = fr["rect"]
     t = 1.2
     for (a, b, c, d) in [(x0, y0, x1, y0 + t), (x0, y1 - t, x1, y1),
                          (x0, y0, x0 + t, y1), (x1 - t, y0, x1, y1)]:
-        rounded_box("frame", a, b, c, d, TOP, TOP + 0.5, 0, M["ink"])
+        rounded_box("frame", a, b, c, d, TOP, TOP + 0.5, 0, M["ink"]).visible_shadow = False
 
 for (xa, ya, xb, yb) in L["lines"]:
-    rounded_box("line", xa, ya - 0.6, xb, ya + 0.6, TOP, TOP + 0.5, 0, M["ink"])
+    rounded_box("line", xa, ya - 0.6, xb, ya + 0.6, TOP, TOP + 0.5, 0, M["ink"]).visible_shadow = False
 
 # ---------------------------------------------------------------- LCD
 bx0, by0, bx1, by1 = L["lcd"]["bezel"]
@@ -316,7 +503,7 @@ for b in L["buttons"]:
     if bid.startswith("NUM"):
         text(label, x, y - 23, 9, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 26, y + 11, x + 26, y + 23, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+            rounded_box("subtag_" + bid, x - 26, y + 11, x + 26, y + 23, TOP, TOP + 0.4, 1, M["fLabel"], seg=1).visible_shadow = False
             text(sub, x, y + 17, 6, TOP + 0.4, M["inkDark"])
         continue
     if bid.startswith("CURSOR"):
@@ -326,13 +513,13 @@ for b in L["buttons"]:
     if bid in ("STEP_LEFT", "STEP_RIGHT", "BAR_LEFT", "BAR_RIGHT"):
         text(label, x, y - 25, 14 if "STEP" in bid else 12, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 26, y + 16, x + 26, y + 30, TOP, TOP + 0.4, 1, M["bezel"], seg=1)
+            rounded_box("subtag_" + bid, x - 26, y + 16, x + 26, y + 30, TOP, TOP + 0.4, 1, M["bezel"], seg=1).visible_shadow = False
             text(sub, x, y + 23, 6.5, TOP + 0.4, M["inkWhite"])
         continue
     if bid in ("SHIFT", "ENTER"):
         text(label, x, y - 20, 8, TOP)
         if sub:
-            rounded_box("subtag_" + bid, x - 22, y + 12, x + 22, y + 24, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+            rounded_box("subtag_" + bid, x - 22, y + 12, x + 22, y + 24, TOP, TOP + 0.4, 1, M["fLabel"], seg=1).visible_shadow = False
             text(sub, x, y + 18, 5.2, TOP + 0.4, M["inkDark"])
         continue
     if bid.startswith("BANK_"):
@@ -340,7 +527,7 @@ for b in L["buttons"]:
         continue
     if bid == "AFTER":
         text(label, x, y - 38, 9, TOP)
-        rounded_box("subtag_AFTER", x - 26, y + 15, x + 26, y + 27, TOP, TOP + 0.4, 1, M["fLabel"], seg=1)
+        rounded_box("subtag_AFTER", x - 26, y + 15, x + 26, y + 27, TOP, TOP + 0.4, 1, M["fLabel"], seg=1).visible_shadow = False
         text(sub, x, y + 21, 5.2, TOP + 0.4, M["inkDark"])
         continue
     if bid in ("FULL_LEVEL", "16_LEVELS", "NEXT_SEQ", "TRACK_MUTE"):
@@ -378,7 +565,7 @@ for k in L["knobs"]:
     for i in range(11):
         a = math.radians(-135 + 27 * i)
         dx, dy = math.sin(a) * (r + 7), -math.cos(a) * (r + 7)
-        cylinder("tick", x + dx, y + dy, 1.4, TOP, TOP + 0.5, M["ink"], verts=12)
+        cylinder("tick", x + dx, y + dy, 1.4, TOP, TOP + 0.5, M["ink"], verts=12).visible_shadow = False
     cylinder("knob_skirt_" + k["id"], x, y, r, TOP, TOP + 14, M["knob"], verts=128, bevel=2)
     # knurling
     for i in range(36):
@@ -408,7 +595,7 @@ for i in range(11):
     ty = sl["trackTop"] + 12 + i * ((sl["trackBottom"] - sl["trackTop"] - 24) / 10)
     for side in (-1, 1):
         rounded_box("sltick", sl["x"] + side * 14, ty - 0.6, sl["x"] + side * 40, ty + 0.6,
-                    TOP, TOP + 0.5, 0, M["ink"])
+                    TOP, TOP + 0.5, 0, M["ink"]).visible_shadow = False
 cw, ch = sl["capW"], sl["capH"]
 scap = rounded_box("slider_cap", sl["x"] - cw / 2, 0 - ch / 2, sl["x"] + cw / 2, ch / 2,
                    TOP + 2, TOP + 16, 4, M["sliderCap"], seg=4)
@@ -422,7 +609,7 @@ for t in L["texts"]:
 
 # brand block, top right
 text(L["productName"], 1432, 78, 34, TOP + 0.4, M["ink"], align="RIGHT")
-rounded_box("brand_bar", 1010, 108, 1432, 111, TOP, TOP + 0.4, 0, M["inkYellow"])
+rounded_box("brand_bar", 1010, 108, 1432, 111, TOP, TOP + 0.4, 0, M["inkYellow"]).visible_shadow = False
 text("SAMPLER  /  MIDI SEQUENCER", 1432, 126, 9, TOP + 0.4, M["inkYellow"], align="RIGHT")
 # small print on the visor strip above the glass
 text(L["productName"] + "   16-BIT SAMPLER  /  MIDI SEQUENCER", gx0 + 8, by0 + 37, 5.5, TOP + 12.4,
@@ -447,23 +634,23 @@ cam.location = P(W / 2, H / 2, 2000)
 scene.camera = cam
 
 sun_data = bpy.data.lights.new("sun", "SUN")
-sun_data.energy = 2.2
+sun_data.energy = 2.9
 sun_data.angle = math.radians(7.0)  # softer shadow edges
 sun = bpy.data.objects.new("sun", sun_data)
 scene.collection.objects.link(sun)
-# light from the upper-left, fairly low so keys cast visible shadows down-right
-sun.rotation_euler = (math.radians(48), 0, math.radians(-38))
+# light from the lower left, low and a little raised: shadows fall up and to the right
+sun.rotation_euler = (math.radians(62), 0, math.radians(-40))
 
-# a big soft light above the upper left: the broad sheen across the metallic paint
+# a big soft light low on the lower left: the broad sheen across the metallic paint
 area_data = bpy.data.lights.new("sheen", "AREA")
 area_data.shape = "RECTANGLE"
 area_data.size = W * U * 0.9
 area_data.size_y = H * U * 0.7
-area_data.energy = 9.0
+area_data.energy = 22.0
 area = bpy.data.objects.new("sheen", area_data)
 scene.collection.objects.link(area)
-area.location = P(W * 0.1, -H * 0.1, 1400)
-area.rotation_euler = (math.radians(-12), math.radians(-10), 0)
+area.location = P(-W * 0.25, H * 1.25, 700)
+area.rotation_euler = (P(W / 2, H / 2, 0) - area.location).to_track_quat("-Z", "Y").to_euler()
 
 world = bpy.data.worlds.new("world")
 world.use_nodes = True
@@ -508,6 +695,14 @@ if SAVE_BLEND:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "panel.blend"))
 
 only = arg("--only", "all")
+
+# --border x0,y0,x1,y1 (fractions of the panel, from the top left): render just that part
+if arg("--border", ""):
+    bx0, by0, bx1, by1 = [float(v) for v in arg("--border", "").split(",")]
+    scene.render.use_border = True
+    scene.render.use_crop_to_border = True
+    scene.render.border_min_x, scene.render.border_max_x = bx0, bx1
+    scene.render.border_min_y, scene.render.border_max_y = 1.0 - by1, 1.0 - by0
 
 # ---- pass 1: panel (slider cap hidden)
 if only in ("all", "panel"):

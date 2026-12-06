@@ -278,9 +278,9 @@ void PanelComponent::drawSlider (juce::Graphics& g) const
 {
     const float y = layout.sliderBottom - sliderValue * (layout.sliderBottom - layout.sliderTop);
     const auto capRect = juce::Rectangle<float> (layout.capW, layout.capH).withCentre ({ layout.sliderX, y });
-    // drop shadow (light comes from the upper left)
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillRoundedRectangle (capRect.translated (6.0f, 7.0f).expanded (1.0f), 5.0f);
+    // drop shadow (light comes from the lower left, low: the shadow falls up and to the right)
+    g.setColour (juce::Colours::black.withAlpha (0.38f));
+    g.fillRoundedRectangle (capRect.translated (9.0f, -8.0f).expanded (1.0f), 5.0f);
     const auto imgRect = juce::Rectangle<float> (layout.capW + 40.0f, layout.capH + 40.0f).withCentre (capRect.getCentre());
     g.setOpacity (1.0f); // drawImage uses the current colour's alpha
     g.drawImage (sliderCapImage, imgRect);
